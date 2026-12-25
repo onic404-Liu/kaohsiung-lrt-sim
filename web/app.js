@@ -296,7 +296,9 @@ class LrtSimulatorV2 {
 
     // v2 物理狀態（Citadis 305 真實參數）
     this.s = 66.0;
-    this.speed = 0.0;        // m/s
+    this.speed = 0.0;        // m/s（恆為非負值，方向由 this.direction 控制）
+    this.direction = 1;      // 1 = F 前進 | -1 = R 慢速倒車（限速 5 km/h）
+    this.reverseUsed = false;
     this.accel = 0.0;        // m/s²（實際縱向加速度）
     this.prevAccel = 0.0;
     this.jerk = 0.0;         // m/s³
@@ -326,6 +328,7 @@ class LrtSimulatorV2 {
     this.overspeedCount = 0;
     this.overspeedCooldown = 0;
     this.severeOverspeedTimer = 0;
+    this.overshootWarned = false;
     this.ebHighSpeedCount = 0;
     this.toastTimer = 0;
     this.complaintTimer = 0;
@@ -347,8 +350,11 @@ class LrtSimulatorV2 {
     this.elSpeed = document.getElementById("hud-speed");
     this.elLimit = document.getElementById("hud-limit");
     this.elSpeedSafe = document.getElementById("speed-safe-band");
+    this.elSpeedTol = document.getElementById("speed-tol-band");
     this.elSpeedTick = document.getElementById("speed-limit-tick");
     this.elSpeedFill = document.getElementById("speed-fill");
+    this.elBtnDirF = document.getElementById("btn-dir-f");
+    this.elBtnDirR = document.getElementById("btn-dir-r");
     this.elDist = document.getElementById("hud-dist");
     this.elNotch = document.getElementById("hud-notch-label");
     this.elAccelCmd = document.getElementById("hud-accel-cmd");
@@ -362,8 +368,24 @@ class LrtSimulatorV2 {
     this.elSigHor = document.getElementById("sig-hor");
     this.elSigVer = document.getElementById("sig-ver");
     this.elSigName = document.getElementById("sig-name");
-    this.elSigAspect = document.getElementById("sig-aspect-label");
     this.elSigDist = document.getElementById("sig-dist-label");
+
+    this.elCenterWarn = document.getElementById("center-warning");
+    this.elCwIcon = document.getElementById("cw-icon");
+    this.elCwTitle = document.getElementById("cw-title");
+    this.elCwSub = document.getElementById("cw-sub");
+
+    this.elHazardLayer = document.getElementById("hazard-layer");
+    this.elHazardCar = document.getElementById("hazard-car");
+    this.hazard = {
+      active: false,
+      triggered: false,
+      resolved: false,
+      crossingS: 332.0, // 灣中街口：必定觸發一次逼真「計程車闖入軌道」緊急煞車考驗！
+      carX: 1.0,        // 從右側 (+1.0) 衝進軌道中心 (0.0) 再往左側 (-1.1) 逃離
+      state: "idle",    // idle | rushing | stopped_on_track | escaping
+      waitTimer: 0,
+    };
 
     this.elComfortBox = document.getElementById("comfort-widget");
     this.elComfortBar = document.getElementById("comfort-bar");
@@ -472,6 +494,8 @@ class LrtSimulatorV2 {
     wireBlur("btn-coast", () => this.setHandle(0, true));
     wireBlur("btn-bell", () => this.ringBell());
     wireBlur("btn-reset-top", () => this.resetRun());
+    wireBlur("btn-dir-f", () => this.setDirection(1));
+    wireBlur("btn-dir-r", () => this.setDirection(-1));
 
     const btnAssist = document.getElementById("btn-assist");
     btnAssist.addEventListener("click", (e) => {
@@ -581,6 +605,34 @@ class LrtSimulatorV2 {
     if (bestBtn && bestDiff <= 15) bestBtn.classList.add("is-active");
   }
 
+  setDirection(dir) {
+    if (this.fired || this.endingPhase !== "none") return;
+    if (dir === this.direction) return;
+    if (this.speed > 0.08) {
+      this.audio.playWarnBeep();
+      this.showToast("請先完全停妥（0 km/h）才能切換 F / R 方向！", 2.0);
+      return;
+    }
+    this.direction = dir;
+    this.audio.playClick();
+    this.elBtnDirF.classList.toggle("is-active", dir === 1);
+    this.elBtnDirF.setAttribute("aria-pressed", String(dir === 1));
+    this.elBtnDirR.classList.toggle("is-active", dir === -1);
+    this.elBtnDirR.classList.toggle("is-rev", dir === -1);
+    this.elBtnDirR.setAttribute("aria-pressed", String(dir === -1));
+    if (dir === -1) {
+      if (!this.reverseUsed && this.started) {
+        this.reverseUsed = true;
+        this.score = Math.max(0, this.score - 2);
+      }
+      this.finishedC27 = false;
+      this.arrivalPending = false;
+      this.showToast("↺ 已切入倒車檔 R（限速 5 km/h，請注意後方安全）", 2.8);
+    } else {
+      this.showToast("已切回前進檔 F", 1.5);
+    }
+  }
+
   ringBell() {
     if (this.fired) return;
     this.audio.playBell();
@@ -657,6 +709,7 @@ class LrtSimulatorV2 {
   openFiredModal() {
     this.fired = true;
     this.endingPhase = "shown";
+    this.elCenterWarn.hidden = true;
     document.getElementById("fired-reason").textContent = this.endingReason;
     document.getElementById("fired-pos").textContent = `${this.endingPos.toFixed(1)} m`;
     document.getElementById("fired-speed").textContent = `${this.endingSpeedKmh} km/h`;
@@ -670,6 +723,14 @@ class LrtSimulatorV2 {
   resetRun() {
     this.s = this.manifest ? this.manifest.route.start_s : 66.0;
     this.speed = 0.0;
+    this.direction = 1;
+    this.reverseUsed = false;
+    if (this.elBtnDirF && this.elBtnDirR) {
+      this.elBtnDirF.classList.add("is-active");
+      this.elBtnDirF.setAttribute("aria-pressed", "true");
+      this.elBtnDirR.classList.remove("is-active", "is-rev");
+      this.elBtnDirR.setAttribute("aria-pressed", "false");
+    }
     this.accel = 0.0;
     this.prevAccel = 0.0;
     this.jerk = 0.0;
@@ -694,10 +755,14 @@ class LrtSimulatorV2 {
     this.overspeedCount = 0;
     this.overspeedCooldown = 0;
     this.severeOverspeedTimer = 0;
+    this.overshootWarned = false;
     this.ebHighSpeedCount = 0;
     this.camPitch = 0;
     this.camShake = 0;
     this.signals = createSignals();
+    this.hazard = { active: false, triggered: false, resolved: false, crossingS: 332.0, carX: 1.0, state: "idle", waitTimer: 0 };
+    this.elHazardLayer.hidden = true;
+    this.elCenterWarn.hidden = true;
     this.elComplaint.hidden = true;
     this.elStopPanel.hidden = true;
     this.elVignette.className = "danger-vignette";
@@ -832,12 +897,11 @@ class LrtSimulatorV2 {
       }
     }
 
-    // 找下一個尚未通過的路口更新駕駛台放大號誌燈箱
+    // 找下一個尚未通過的路口更新駕駛台放大號誌燈箱（依草圖移除多餘文字，靠白燈圖形判讀！）
     const nextSig = this.signals.find((x) => !x.passed) || this.signals[this.signals.length - 1];
     const dist = Math.max(0, nextSig.stopS - this.s);
     this.elSigName.textContent = nextSig.name;
     this.elSigDist.textContent = nextSig.passed ? "已通過" : `距停止線 ${dist.toFixed(1)} m`;
-    this.elSigAspect.textContent = SIGNAL_TEXT[nextSig.state] || "直線通行";
 
     this.elSigTri.classList.remove("is-blink");
     this.elSigVer.classList.remove("is-blink");
@@ -951,11 +1015,15 @@ class LrtSimulatorV2 {
     if (this.speed <= 0.01 && targetAccel <= 0) this.accel = 0;
     this.jerk = (this.accel - this.prevAccel) / dt;
 
-    // 速度與里程更新（解除 50 km/h 軟鎖，實車 Citadis 305 設計極速 70 km/h = 19.44 m/s）
-    this.speed = Math.max(0.0, Math.min(19.44, this.speed + this.accel * dt));
+    // 速度與里程更新（前進上限 Citadis 305 設計極速 70 km/h；倒車限速 5 km/h = 1.39 m/s）
+    const maxV = this.direction === -1 ? 1.39 : 19.44;
+    this.speed = Math.max(0.0, Math.min(maxV, this.speed + this.accel * dt));
+    const minS = this.manifest ? this.manifest.route.start_s : 66.0;
     const maxS = this.unlockedTreeHole ? this.manifest.route.end_s : this.manifest.route.c27_stop_s + 13.0;
-    this.s = Math.min(maxS, this.s + this.speed * dt);
-    if (this.s >= maxS && this.speed > 0) this.speed = 0;
+    this.s = Math.max(minS, Math.min(maxS, this.s + this.speed * this.direction * dt));
+    if ((this.s >= maxS && this.direction === 1) || (this.s <= minS && this.direction === -1)) {
+      if (this.speed > 0) this.speed = 0;
+    }
 
     if (this.started && !this.finishedC27) this.elapsed += dt;
 
@@ -970,11 +1038,16 @@ class LrtSimulatorV2 {
     const isEmergency = h <= -115 && this.speed > 2.2;
 
     if (isEmergency && this.complaintCooldown <= 0) {
-      this.ebHighSpeedCount += 1;
-      if (this.ebHighSpeedCount >= 2 || kmh > 36) {
-        this.triggerComplaint("「啊——！！緊急煞車差點摔倒了！」", 18, 1.8);
+      // 閃避突發闖入車輛時的急煞視為「合理防禦駕駛」，大幅減免扣分並給予正向回饋！
+      if (this.hazard.active && this.hazard.state !== "escaping") {
+        this.triggerComplaint("「好險！司機大哥反應超快！」", 6, 1.5);
       } else {
-        this.triggerComplaint("「幹嘛突然急煞啦！！嚇死人！」", 14, 1.5);
+        this.ebHighSpeedCount += 1;
+        if (this.ebHighSpeedCount >= 2 || kmh > 36) {
+          this.triggerComplaint("「啊——！！緊急煞車差點摔倒了！」", 18, 1.8);
+        } else {
+          this.triggerComplaint("「幹嘛突然急煞啦！！嚇死人！」", 14, 1.5);
+        }
       }
     } else if (this.speed > 1.2 && (absJ > 2.8 || absA > 1.22) && this.complaintCooldown <= 0) {
       const msg = COMPLAINTS[this.complaints % COMPLAINTS.length];
@@ -984,7 +1057,95 @@ class LrtSimulatorV2 {
       this.comfort = Math.min(100, this.comfort + dt * 2.2);
     }
 
-    // 畫面俯仰點頭 + 單節車廂 8 名乘客與 8 條拉環隨慣性同步搖晃（每位乘客微幅不同步更像真人）
+    // ---------- 突發意外狀況：計程車闖入灣中街口軌道（考驗急煞與警鈴反應！） ----------
+    const hz = this.hazard;
+    if (!hz.triggered && this.s >= hz.crossingS - 66 && this.s < hz.crossingS - 12) {
+      hz.triggered = true;
+      hz.active = true;
+      hz.state = "rushing";
+      hz.carX = 1.05;
+      hz.waitTimer = 0;
+      this.elHazardLayer.hidden = false;
+      this.audio.playWarnBeep();
+      this.camShake = Math.max(this.camShake, 5.0);
+    }
+
+    if (hz.active) {
+      const distToCar = hz.crossingS - this.s;
+      if (hz.state === "rushing") {
+        hz.carX = Math.max(0.0, hz.carX - dt * 0.85);
+        if (hz.carX <= 0.0) hz.state = "stopped_on_track";
+      } else if (hz.state === "stopped_on_track") {
+        hz.waitTimer += dt;
+        // 玩家緊急煞停成功（車速 < 5 km/h）或停妥在安全距離內且鳴警鈴 → 車輛嚇跑！
+        if (this.speed < 1.3 || hz.waitTimer > 4.2) {
+          hz.state = "escaping";
+          if (!hz.resolved && distToCar > 3.5) {
+            hz.resolved = true;
+            this.score = Math.min(100, this.score + 10);
+            this.showToast("✓ 漂亮防禦駕駛！成功煞停化解車輛闖入危機！", 3.4);
+          }
+        }
+      } else if (hz.state === "escaping") {
+        hz.carX -= dt * 1.15;
+        if (hz.carX < -1.35 || distToCar < -6) {
+          hz.active = false;
+          this.elHazardLayer.hidden = true;
+        }
+      }
+
+      if (hz.active) {
+        // 依距離透視縮放橫越軌道（愈近愈大！）
+        const dClamp = Math.max(5.5, distToCar);
+        const sc = Math.max(0.32, Math.min(2.15, 22.0 / dClamp));
+        const tx = hz.carX * 420 * sc * 0.65;
+        const ty = (sc - 0.5) * 42;
+        this.elHazardCar.style.transform = `translate(calc(-50% + ${tx.toFixed(1)}px), calc(-50% + ${ty.toFixed(1)}px)) scale(${sc.toFixed(3)})`;
+
+        // 若來不及煞停直接撞上（車頭進入 5.5m 且仍在高速行駛）
+        if (!hz.resolved && distToCar <= 5.5 && distToCar >= -2.0 && Math.abs(hz.carX) < 0.38 && this.speed > 2.2) {
+          hz.resolved = true;
+          this.elHazardLayer.hidden = true;
+          hz.active = false;
+          this.triggerFired("未及時煞停撞上闖入灣中街口之車輛，發生重大行車事故！");
+          return;
+        }
+      }
+    }
+
+    // ---------- 畫面正中央大型醒目警告號誌（優先級：闖入 > 停止號誌 > 超速 +5 寬容外） ----------
+    const nextSigForWarn = this.signals.find((x) => !x.passed);
+    const sigDistWarn = nextSigForWarn ? nextSigForWarn.stopS - this.s : 999;
+    const isNextStop = nextSigForWarn && (nextSigForWarn.state === "stop_bar" || nextSigForWarn.state === "confirm_flash" || nextSigForWarn.state === "prepare_solid");
+    if (hz.active && hz.state !== "escaping") {
+      this.elCenterWarn.hidden = false;
+      this.elCenterWarn.className = "center-warning";
+      this.elCwIcon.textContent = "🚨";
+      this.elCwTitle.textContent = "車輛闖入軌道！立即急煞！";
+      this.elCwSub.textContent = `距障礙 ${Math.max(0, hz.crossingS - this.s).toFixed(1)} m · 按 E 或 EB`;
+    } else if (this.direction === -1 && this.speed > 0.05) {
+      this.elCenterWarn.hidden = false;
+      this.elCenterWarn.className = "center-warning is-amber";
+      this.elCwIcon.textContent = "↺";
+      this.elCwTitle.textContent = "倒車對位中（限速 5 km/h）";
+      this.elCwSub.textContent = "請注意後方安全並慢速對齊停止線";
+    } else if (isNextStop && sigDistWarn <= 55 && sigDistWarn >= 0 && this.speed > 0.8) {
+      this.elCenterWarn.hidden = false;
+      this.elCenterWarn.className = "center-warning";
+      this.elCwIcon.textContent = "🛑";
+      this.elCwTitle.textContent = "前方停止號誌（橫線）";
+      this.elCwSub.textContent = `距 ${nextSigForWarn.name} ${sigDistWarn.toFixed(1)} m，請減速停車`;
+    } else if (kmh > limit + 5.0 && this.direction === 1) {
+      this.elCenterWarn.hidden = false;
+      this.elCenterWarn.className = "center-warning is-amber";
+      this.elCwIcon.textContent = "⚠";
+      this.elCwTitle.textContent = "超速警告！";
+      this.elCwSub.textContent = `目前 ${Math.round(kmh)} km/h ／ 限速 ${limit}（容許 ${limit + 5}）`;
+    } else {
+      this.elCenterWarn.hidden = true;
+    }
+
+    // 畫面俯仰點頭 + 單節車廂 8 名乘客與 8 條拉環隨慣性同步搖晃
     const targetPitch = -this.accel * 6.5;
     this.camPitch += (targetPitch - this.camPitch) * Math.min(1, dt * 7);
     this.camShake = Math.max(0, this.camShake - dt * 20);
@@ -1011,15 +1172,17 @@ class LrtSimulatorV2 {
     else if (this.comfort < 68 || absA > 1.0) this.elVignette.className = "danger-vignette is-warn";
     else this.elVignette.className = "danger-vignette";
 
-    // 超速警示與重大超速事故判定
+    // 超速警示：+5 km/h 容許值寬容帶（25→30 / 40→45 皆不警告、不扣分！）
+    const effLimit = this.direction === -1 ? 5 : limit;
+    const warnLimit = effLimit + (this.direction === -1 ? 0.5 : 5.0);
     this.overspeedCooldown = Math.max(0, this.overspeedCooldown - dt);
-    if (kmh > limit + 3.0 && this.overspeedCooldown <= 0) {
+    if (kmh > warnLimit && this.overspeedCooldown <= 0) {
       this.overspeedCount++;
       this.score = Math.max(0, this.score - 5);
       this.overspeedCooldown = 3.0;
-      this.showToast(`超速警告！此區段限速 ${limit} km/h`, 2.0);
+      this.showToast(`超速警告！此區段限速 ${effLimit} km/h（容許至 ${effLimit + 5}）`, 2.0);
     }
-    if (kmh > limit + 15.0) {
+    if (kmh > limit + 15.0 && this.direction === 1) {
       this.severeOverspeedTimer += dt;
       if (this.severeOverspeedTimer >= 4.0) {
         this.severeOverspeedTimer = 0;
@@ -1029,21 +1192,26 @@ class LrtSimulatorV2 {
       this.severeOverspeedTimer = Math.max(0, this.severeOverspeedTimer - dt * 2);
     }
 
-    // 過走闖入鼎山街口改為嚴重警告並讓玩家仍能減速看樹洞，不中斷遊戲
+    // 過走闖入鼎山街口：僅在移動中觸發「單次」嚴重警告，避免停妥後無限重複跳警告
     const c27Stop = this.manifest.route.c27_stop_s;
     const remM = c27Stop - this.s;
-    if (!this.unlockedTreeHole && !this.finishedC27 && remM < -10.0) {
+    if (!this.unlockedTreeHole && !this.finishedC27 && !this.overshootWarned && remM < -10.0 && this.speed > 0.1) {
+      this.overshootWarned = true;
       this.issueSeriousWarning(`超出 C27 停止線 ${Math.abs(remM).toFixed(1)} m，請盡快煞停！`);
     }
 
-    // 正常停妥 C27 判定（±10m 內速度歸零 → 先開門提示與停頓 1.4 秒再緩緩出現結算）
-    if (!this.finishedC27 && !this.arrivalPending && this.started && this.speed < 0.06 && Math.abs(remM) <= 10.0 && this.s > 730.0) {
+    // 只要進入 C27 區域（含過走 13m 範圍內）且完全停妥，就正常在 1.4 秒後進入結算（不再無限卡住！）
+    if (!this.finishedC27 && !this.arrivalPending && this.started && this.speed < 0.06 && remM <= 10.0 && this.s > 730.0) {
       this.finishedC27 = true;
       this.arrivalPending = true;
       this.arrivalTimer = 0;
       this.arrivalRemM = remM;
       this.audio.playArrivalChime();
-      this.showToast("✓ C27 灣仔內站停妥，車門開啟中…", 2.0);
+      if (remM < -10.0) {
+        this.showToast(`⚠ 已停妥，但嚴重過走 ${Math.abs(remM).toFixed(1)} m！正在結算…`, 2.2);
+      } else {
+        this.showToast("✓ C27 灣仔內站停妥，車門開啟中…", 2.0);
+      }
     }
 
     // 路口更新
@@ -1053,10 +1221,14 @@ class LrtSimulatorV2 {
     this.elSpeed.textContent = String(Math.round(kmh));
     this.elLimit.textContent = `限速 ${limit}`;
     const gaugeMax = 70;
-    this.elSpeedSafe.style.inlineSize = `${(limit / gaugeMax) * 100}%`;
-    this.elSpeedTick.style.insetInlineStart = `${(limit / gaugeMax) * 100}%`;
+    const limPct = (limit / gaugeMax) * 100;
+    const tolPct = (5.0 / gaugeMax) * 100;
+    this.elSpeedSafe.style.inlineSize = `${limPct}%`;
+    this.elSpeedTol.style.insetInlineStart = `${limPct}%`;
+    this.elSpeedTol.style.inlineSize = `${tolPct}%`;
+    this.elSpeedTick.style.insetInlineStart = `${limPct}%`;
     this.elSpeedFill.style.inlineSize = `${Math.min(100, (kmh / gaugeMax) * 100)}%`;
-    this.elSpeedFill.style.background = kmh > limit + 1.5 ? "#e5484d" : "#34d06f";
+    this.elSpeedFill.style.background = kmh > limit + 5.0 ? "#e5484d" : kmh > limit ? "#f4b429" : "#34d06f";
     this.elScore.textContent = `評分 ${this.score}`;
 
     this.elComfortPct.textContent = `${Math.round(this.comfort)}%`;
@@ -1104,6 +1276,7 @@ class LrtSimulatorV2 {
     if (errCm <= 50 && this.comfort >= 85) { grade = "S"; bonus = 20; }
     else if (errCm <= 150) { grade = "A"; bonus = 10; }
     else if (errCm <= 400) { grade = "B"; bonus = 0; }
+    else if (remM < -10.0) { grade = "D"; bonus = -20; }
     else { grade = "C"; bonus = -10; }
 
     const bellsOk = this.signals.filter((x) => x.belled).length;
@@ -1133,9 +1306,164 @@ class LrtSimulatorV2 {
     return [bestLow, bestHigh];
   }
 
-  renderLeaves(dt) {
+  // 依 manifest 影格內精準 3D 軌道座標插值出任一里程 s 的中心點與水平右法向量
+  getTrackBasisAtS(targetS) {
+    if (!this.frames || this.frames.length === 0) return null;
+    let lo = this.frames[0], hi = this.frames[this.frames.length - 1];
+    for (let i = 0; i < this.frames.length; i++) {
+      const f = this.frames[i];
+      if (f.s <= targetS) lo = f;
+      if (f.s >= targetS) { hi = f; break; }
+    }
+    const span = Math.max(1e-4, hi.s - lo.s);
+    const t = Math.max(0, Math.min(1, (targetS - lo.s) / span));
+    const lerp3 = (a, b) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+    const p = lerp3(lo.pos, hi.pos);
+    const rRaw = lerp3(lo.right, hi.right);
+    const rLen = Math.hypot(rRaw[0], rRaw[1]) || 1;
+    return { x: p[0], y: p[1], z: 0.0, rx: rRaw[0] / rLen, ry: rRaw[1] / rLen };
+  }
+
+  // 將世界 3D 點投影到 #fx-canvas 螢幕像素座標（完全對齊 WebGL coverUv + fov）
+  projectWorldToCanvas(wx, wy, wz, camFrame) {
+    const dx = wx - camFrame.pos[0];
+    const dy = wy - camFrame.pos[1];
+    const dz = wz - camFrame.pos[2];
+    const depth = dx * camFrame.fwd[0] + dy * camFrame.fwd[1] + dz * camFrame.fwd[2];
+    if (depth <= 0.6) return null;
+    const xc = dx * camFrame.right[0] + dy * camFrame.right[1] + dz * camFrame.right[2];
+    const yc = dx * camFrame.up[0] + dy * camFrame.up[1] + dz * camFrame.up[2];
+    const tanX = Math.tan((camFrame.fov * Math.PI) / 360);
+    const srcAspect = 16 / 9;
+    const tanY = tanX / srcAspect;
+    const u = 0.5 + 0.5 * (xc / (depth * tanX));
+    const v = 0.5 - 0.5 * (yc / (depth * tanY));
+
+    const w = this.fxCanvas.width;
+    const h = this.fxCanvas.height;
+    const viewAspect = w / Math.max(1, h);
+    let sx, sy;
+    if (viewAspect > srcAspect) {
+      sx = u * w;
+      sy = ((v - 0.5) * (viewAspect / srcAspect) + 0.5) * h;
+    } else {
+      sx = ((u - 0.5) * (srcAspect / viewAspect) + 0.5) * w;
+      sy = v * h;
+    }
+    return { x: sx, y: sy, depth };
+  }
+
+  renderArOverlays(ctx, camFrame, nowSec) {
+    if (!camFrame) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const blinkOn = Math.floor(nowSec * 3.6) % 2 === 0;
+
+    // 繪製前方最近尚未通過的路口：1) 實景號誌鎖定方框＋即時燈號  2) 軌道停止線透視標線＋距離公尺
+    const targets = this.signals.filter((sg) => sg.stopS >= this.s - 1.5 && sg.stopS - this.s <= 130);
+    for (const sig of targets.slice(0, 1)) {
+      const tb = this.getTrackBasisAtS(sig.stopS);
+      if (!tb) continue;
+      const dist = Math.max(0, sig.stopS - this.s);
+
+      // (1) 3D 號誌燈箱鎖定框（軌道右側 +1.92m，高 2.45..3.35m，中心 z=2.90m）
+      const px = tb.x + tb.rx * 1.92;
+      const py = tb.y + tb.ry * 1.92;
+      const pTop = this.projectWorldToCanvas(px, py, 3.35, camFrame);
+      const pBot = this.projectWorldToCanvas(px, py, 2.45, camFrame);
+      if (pTop && pBot) {
+        const boxH = Math.max(26 * dpr, Math.abs(pBot.y - pTop.y) * 1.18);
+        const boxW = Math.max(22 * dpr, boxH * 0.56);
+        const cx = (pTop.x + pBot.x) * 0.5;
+        const cy = (pTop.y + pBot.y) * 0.5;
+
+        const isStop = sig.state === "stop_bar";
+        const isWarn = sig.state === "confirm_flash" || sig.state === "prepare_solid" || sig.state === "go_flash";
+        const strokeCol = isStop ? "#ff4d4f" : isWarn ? "#facc15" : "#34d06f";
+
+        ctx.save();
+        // 實景號誌動態燈箱內芯（讓遠方 Blender 固定白燈看起來真的在變燈！）
+        ctx.fillStyle = "rgba(10, 14, 18, 0.88)";
+        ctx.fillRect(cx - boxW * 0.34, cy - boxH * 0.40, boxW * 0.68, boxH * 0.80);
+
+        if (isStop || sig.state === "confirm_flash" || sig.state === "prepare_solid") {
+          ctx.fillStyle = "#f8fafc";
+          ctx.fillRect(cx - boxW * 0.24, cy + boxH * 0.08, boxW * 0.48, Math.max(3, boxH * 0.11));
+        }
+        if (sig.state === "confirm_flash" || sig.state === "prepare_solid") {
+          if (sig.state === "prepare_solid" || blinkOn) {
+            ctx.fillStyle = sig.state === "confirm_flash" ? "#fde047" : "#f8fafc";
+            ctx.beginPath();
+            ctx.moveTo(cx, cy - boxH * 0.30);
+            ctx.lineTo(cx - boxW * 0.20, cy - boxH * 0.02);
+            ctx.lineTo(cx + boxW * 0.20, cy - boxH * 0.02);
+            ctx.closePath();
+            ctx.fill();
+          }
+        }
+        if (sig.state === "go_solid" || (sig.state === "go_flash" && blinkOn)) {
+          ctx.fillStyle = sig.state === "go_flash" ? "#fde047" : "#f8fafc";
+          ctx.fillRect(cx - Math.max(2.5, boxW * 0.08), cy - boxH * 0.28, Math.max(5, boxW * 0.16), boxH * 0.56);
+        }
+
+        // 外層醒目鎖定方框 [ ]
+        ctx.strokeStyle = strokeCol;
+        ctx.lineWidth = Math.max(2, 2.6 * dpr);
+        ctx.shadowColor = strokeCol;
+        ctx.shadowBlur = 10 * dpr;
+        ctx.strokeRect(cx - boxW * 0.55, cy - boxH * 0.56, boxW * 1.1, boxH * 1.12);
+        ctx.restore();
+      }
+
+      // (2) 3D 軌道停止線透視標線 + 大字剩餘公尺（如草圖上的「33M」！）
+      if (dist <= 92) {
+        const stopS = sig.name === "鼎山街口" && this.manifest ? this.manifest.route.c27_stop_s : sig.stopS;
+        const sb = this.getTrackBasisAtS(stopS);
+        if (sb) {
+          const pL = this.projectWorldToCanvas(sb.x - sb.rx * 1.35, sb.y - sb.ry * 1.35, 0.08, camFrame);
+          const pR = this.projectWorldToCanvas(sb.x + sb.rx * 1.35, sb.y + sb.ry * 1.35, 0.08, camFrame);
+          if (pL && pR) {
+            const isC27 = sig.name === "鼎山街口";
+            const lineCol = isC27 ? "#34d06f" : (sig.state === "go_solid" ? "#a7f3d0" : "#ff4d4f");
+            ctx.save();
+            ctx.strokeStyle = lineCol;
+            ctx.lineWidth = Math.max(3, 5.2 * dpr);
+            ctx.shadowColor = lineCol;
+            ctx.shadowBlur = 12 * dpr;
+            ctx.beginPath();
+            ctx.moveTo(pL.x, pL.y);
+            ctx.lineTo(pR.x, pR.y);
+            ctx.stroke();
+
+            // 停止線下方清楚大字距離（如「33 m」/「12.4 m」）
+            const mx = (pL.x + pR.x) * 0.5;
+            const my = Math.max(pL.y, pR.y) + 14 * dpr;
+            const txt = dist >= 15 ? `${Math.round(dist)} m` : `${dist.toFixed(1)} m`;
+            ctx.font = `900 ${Math.round(15 * dpr)}px "Noto Sans TC", system-ui, sans-serif`;
+            const tw = ctx.measureText(txt).width + 16 * dpr;
+            const th = 22 * dpr;
+            ctx.shadowBlur = 0;
+            ctx.fillStyle = "rgba(10, 16, 22, 0.82)";
+            ctx.strokeStyle = lineCol;
+            ctx.lineWidth = 1.8 * dpr;
+            ctx.beginPath();
+            ctx.roundRect(mx - tw * 0.5, my - th * 0.5, tw, th, 99);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = "#fff";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(txt, mx, my + 0.5 * dpr);
+            ctx.restore();
+          }
+        }
+      }
+    }
+  }
+
+  renderLeaves(dt, camFrame, nowSec) {
     const ctx = this.fxCtx, w = this.fxCanvas.width, h = this.fxCanvas.height;
     ctx.clearRect(0, 0, w, h);
+    this.renderArOverlays(ctx, camFrame, nowSec);
     const speedBoost = 1 + (this.speed / 12) * 1.6;
     for (const lf of this.leaves) {
       lf.x += lf.vx * dt * speedBoost;
@@ -1193,7 +1521,24 @@ class LrtSimulatorV2 {
 
     this.uniforms.uTime.value = now / 1000;
     this.renderer.render(this.scene, this.camera);
-    this.renderLeaves(dt);
+    // 計算插值攝影機姿態供 3D AR 號誌方框與停止線精準對齊
+    let camFrame = null;
+    if (entryA) {
+      if (entryB) {
+        const t = this.uniforms.uBlend.value;
+        const l3 = (a, b) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+        camFrame = {
+          pos: l3(entryA.meta.pos, entryB.meta.pos),
+          fwd: l3(entryA.meta.fwd, entryB.meta.fwd),
+          right: l3(entryA.meta.right, entryB.meta.right),
+          up: l3(entryA.meta.up, entryB.meta.up),
+          fov: entryA.meta.fov + (entryB.meta.fov - entryA.meta.fov) * t,
+        };
+      } else {
+        camFrame = entryA.meta;
+      }
+    }
+    this.renderLeaves(dt, camFrame, now / 1000);
     requestAnimationFrame((t) => this.loop(t));
   }
 }

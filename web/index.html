@@ -59,7 +59,6 @@
           </svg>
           <div class="sig-meta">
             <strong id="sig-name">建工路口</strong>
-            <span id="sig-aspect-label" class="sig-state">直線通行</span>
             <span id="sig-dist-label" class="sig-dist">距停止線 12.0 m</span>
           </div>
         </aside>
@@ -69,6 +68,41 @@
           <div id="event-toast" class="event-toast" role="status" aria-live="polite" hidden></div>
           <div id="complaint-bubble" class="complaint-bubble" role="alert" aria-live="assertive" hidden></div>
         </div>
+      </div>
+    </div>
+
+    <!-- 畫面正中央大型醒目警告號誌（超速 / 橫線紅燈 / 車輛闖入！） -->
+    <div id="center-warning" class="center-warning" role="alert" aria-live="assertive" hidden>
+      <span id="cw-icon" class="cw-icon" aria-hidden="true">⚠</span>
+      <div class="cw-text">
+        <strong id="cw-title">超速警告</strong>
+        <span id="cw-sub">目前 48 km/h / 限速 40</span>
+      </div>
+    </div>
+
+    <!-- 突發意外狀況：闖入軌道車輛（依與路口距離縮放位置，逼真迎面橫越！） -->
+    <div id="hazard-layer" class="hazard-layer" aria-hidden="true" hidden>
+      <div id="hazard-car" class="hazard-car">
+        <svg viewBox="0 0 180 86" class="hazard-car-svg">
+          <!-- 地面陰影 -->
+          <ellipse cx="90" cy="78" rx="76" ry="7" fill="rgba(0,0,0,0.45)"/>
+          <!-- 亮黃色計程車車身（在台灣街頭辨識度極高） -->
+          <path d="M16,58 L24,42 L56,18 L120,18 L146,42 L166,46 Q172,49 172,58 L172,67 L14,67 Z" fill="#f7c625" stroke="#222" stroke-width="2.5" stroke-linejoin="round"/>
+          <!-- 車頂 TAXI 燈殼（無真實車牌與文字） -->
+          <rect x="78" y="9" width="26" height="9" rx="3" fill="#fff7cc" stroke="#222" stroke-width="2"/>
+          <!-- 車窗 -->
+          <path d="M58,23 L84,23 L84,41 L34,41 Z" fill="#2b3d4a" stroke="#1d2830" stroke-width="1.5"/>
+          <path d="M90,23 L118,23 L138,41 L90,41 Z" fill="#2b3d4a" stroke="#1d2830" stroke-width="1.5"/>
+          <!-- 頭燈與急煞警示雙閃燈 -->
+          <rect x="160" y="49" width="11" height="8" rx="2" fill="#fff7b0"/>
+          <rect x="14" y="48" width="9" height="9" rx="2" fill="#ff3b30"/>
+          <!-- 車輪 -->
+          <circle cx="48" cy="67" r="12" fill="#1e2226" stroke="#111" stroke-width="2"/>
+          <circle cx="48" cy="67" r="5" fill="#9aa4ab"/>
+          <circle cx="132" cy="67" r="12" fill="#1e2226" stroke="#111" stroke-width="2"/>
+          <circle cx="132" cy="67" r="5" fill="#9aa4ab"/>
+        </svg>
+        <div class="hazard-alert-tag">⚠ 車輛闖入！</div>
       </div>
     </div>
 
@@ -117,9 +151,10 @@
             </div>
             <span id="hud-limit" class="limit-badge">限速 25</span>
           </div>
-          <!-- 目標速限帶條 -->
+          <!-- 目標速限帶（三色：綠安全區 / 黃 +5 km/h 容許帶 / 紅超速區） -->
           <div class="speed-gauge" aria-hidden="true">
             <div id="speed-safe-band" class="speed-safe-band"></div>
+            <div id="speed-tol-band" class="speed-tol-band"></div>
             <div id="speed-limit-tick" class="speed-limit-tick"></div>
             <div id="speed-fill" class="speed-fill"></div>
           </div>
@@ -129,124 +164,121 @@
           </div>
         </div>
 
-        <!-- 單節車廂透視：8 名站立乘客隨加減速慣性同步搖晃 -->
-        <aside id="comfort-widget" class="cabin-comfort-card" aria-label="單節車廂乘客舒適度與慣性平衡">
-          <div class="comfort-head">
-            <span>車廂乘客舒適度</span>
-            <strong id="comfort-pct">100%</strong>
-          </div>
-          <svg class="cabin-svg" viewBox="0 0 212 56" aria-hidden="true">
-            <!-- 高雄輕軌綠白側剖面車廂 -->
-            <rect x="3" y="4" width="206" height="46" rx="9" fill="#17242e" stroke="#4f6b5a" stroke-width="1.8"/>
-            <!-- 窗景 -->
-            <rect x="11" y="10" width="56" height="24" rx="4" fill="#233745"/>
-            <rect x="78" y="10" width="56" height="24" rx="4" fill="#233745"/>
-            <rect x="145" y="10" width="56" height="24" rx="4" fill="#233745"/>
-            <!-- 車身底部綠白腰線 -->
-            <rect x="4" y="43" width="204" height="6" rx="2" fill="#22a055" opacity="0.65"/>
-            <!-- 扶手橫桿 -->
-            <line x1="12" y1="12" x2="200" y2="12" stroke="#9ab0b8" stroke-width="1.6"/>
-            <!-- 8 條吊環拉環 -->
-            <g id="cabin-straps" stroke="#d9e5dc" stroke-width="1.2" fill="none">
-              <path class="strap" data-x="25" d="M25,12 L25,21"/>
-              <path class="strap" data-x="48" d="M48,12 L48,21"/>
-              <path class="strap" data-x="72" d="M72,12 L72,21"/>
-              <path class="strap" data-x="96" d="M96,12 L96,21"/>
-              <path class="strap" data-x="119" d="M119,12 L119,21"/>
-              <path class="strap" data-x="143" d="M143,12 L143,21"/>
-              <path class="strap" data-x="167" d="M167,12 L167,21"/>
-              <path class="strap" data-x="189" d="M189,12 L189,21"/>
-            </g>
-            <!-- 8 位站立乘客（顏色多樣、身高微差、慣性同步搖晃） -->
-            <g id="cabin-passengers">
-              <g class="pax-person" data-x="22" data-mul="0.92" transform="rotate(0 22 44)">
-                <circle cx="22" cy="21" r="3.4" fill="#f3d8c4"/>
-                <line x1="22" y1="25" x2="22" y2="36" stroke="#8fd3a8" stroke-width="4.2" stroke-linecap="round"/>
-                <line x1="20" y1="36" x2="18.5" y2="44" stroke="#364a59" stroke-width="2.3" stroke-linecap="round"/>
-                <line x1="24" y1="36" x2="25.5" y2="44" stroke="#364a59" stroke-width="2.3" stroke-linecap="round"/>
+        <!-- 中央：單節車廂 8 人透視搖晃圖 直接置於推桿上方（依草圖位置） -->
+        <div class="controller-stack">
+          <aside id="comfort-widget" class="cabin-comfort-card" aria-label="單節車廂乘客舒適度與慣性平衡">
+            <div class="comfort-head">
+              <span>車廂乘客舒適度</span>
+              <strong id="comfort-pct">100%</strong>
+              <span id="gforce-label" class="gforce-label">+0.00 m/s²</span>
+            </div>
+            <svg class="cabin-svg" viewBox="0 0 212 56" aria-hidden="true">
+              <rect x="3" y="4" width="206" height="46" rx="9" fill="#17242e" stroke="#4f6b5a" stroke-width="1.8"/>
+              <rect x="11" y="10" width="56" height="24" rx="4" fill="#233745"/>
+              <rect x="78" y="10" width="56" height="24" rx="4" fill="#233745"/>
+              <rect x="145" y="10" width="56" height="24" rx="4" fill="#233745"/>
+              <rect x="4" y="43" width="204" height="6" rx="2" fill="#22a055" opacity="0.65"/>
+              <line x1="12" y1="12" x2="200" y2="12" stroke="#9ab0b8" stroke-width="1.6"/>
+              <g id="cabin-straps" stroke="#d9e5dc" stroke-width="1.2" fill="none">
+                <path class="strap" data-x="25" d="M25,12 L25,21"/>
+                <path class="strap" data-x="48" d="M48,12 L48,21"/>
+                <path class="strap" data-x="72" d="M72,12 L72,21"/>
+                <path class="strap" data-x="96" d="M96,12 L96,21"/>
+                <path class="strap" data-x="119" d="M119,12 L119,21"/>
+                <path class="strap" data-x="143" d="M143,12 L143,21"/>
+                <path class="strap" data-x="167" d="M167,12 L167,21"/>
+                <path class="strap" data-x="189" d="M189,12 L189,21"/>
               </g>
-              <g class="pax-person" data-x="46" data-mul="1.08" transform="rotate(0 46 44)">
-                <circle cx="46" cy="20" r="3.5" fill="#e8c8b0"/>
-                <line x1="46" y1="24" x2="46" y2="36" stroke="#6bb5e8" stroke-width="4.4" stroke-linecap="round"/>
-                <line x1="44" y1="36" x2="42.5" y2="44" stroke="#2d3b46" stroke-width="2.3" stroke-linecap="round"/>
-                <line x1="48" y1="36" x2="49.5" y2="44" stroke="#2d3b46" stroke-width="2.3" stroke-linecap="round"/>
+              <g id="cabin-passengers">
+                <g class="pax-person" data-x="22" data-mul="0.92" transform="rotate(0 22 44)">
+                  <circle cx="22" cy="21" r="3.4" fill="#f3d8c4"/>
+                  <line x1="22" y1="25" x2="22" y2="36" stroke="#8fd3a8" stroke-width="4.2" stroke-linecap="round"/>
+                  <line x1="20" y1="36" x2="18.5" y2="44" stroke="#364a59" stroke-width="2.3" stroke-linecap="round"/>
+                  <line x1="24" y1="36" x2="25.5" y2="44" stroke="#364a59" stroke-width="2.3" stroke-linecap="round"/>
+                </g>
+                <g class="pax-person" data-x="46" data-mul="1.08" transform="rotate(0 46 44)">
+                  <circle cx="46" cy="20" r="3.5" fill="#e8c8b0"/>
+                  <line x1="46" y1="24" x2="46" y2="36" stroke="#6bb5e8" stroke-width="4.4" stroke-linecap="round"/>
+                  <line x1="44" y1="36" x2="42.5" y2="44" stroke="#2d3b46" stroke-width="2.3" stroke-linecap="round"/>
+                  <line x1="48" y1="36" x2="49.5" y2="44" stroke="#2d3b46" stroke-width="2.3" stroke-linecap="round"/>
+                </g>
+                <g class="pax-person" data-x="70" data-mul="0.86" transform="rotate(0 70 44)">
+                  <circle cx="70" cy="22.5" r="3.2" fill="#f5dcc9"/>
+                  <line x1="70" y1="26" x2="70" y2="36.5" stroke="#f2a65a" stroke-width="4.0" stroke-linecap="round"/>
+                  <line x1="68" y1="36.5" x2="66.5" y2="44" stroke="#3c4c57" stroke-width="2.2" stroke-linecap="round"/>
+                  <line x1="72" y1="36.5" x2="73.5" y2="44" stroke="#3c4c57" stroke-width="2.2" stroke-linecap="round"/>
+                </g>
+                <g class="pax-person" data-x="94" data-mul="1.12" transform="rotate(0 94 44)">
+                  <circle cx="94" cy="19.5" r="3.6" fill="#e2c2a8"/>
+                  <line x1="94" y1="23.5" x2="94" y2="36" stroke="#d8e3e8" stroke-width="4.4" stroke-linecap="round"/>
+                  <line x1="92" y1="36" x2="90.5" y2="44" stroke="#2a353d" stroke-width="2.3" stroke-linecap="round"/>
+                  <line x1="96" y1="36" x2="97.5" y2="44" stroke="#2a353d" stroke-width="2.3" stroke-linecap="round"/>
+                </g>
+                <g class="pax-person" data-x="118" data-mul="0.96" transform="rotate(0 118 44)">
+                  <circle cx="118" cy="21.5" r="3.4" fill="#f4dac7"/>
+                  <line x1="118" y1="25.5" x2="118" y2="36" stroke="#c39be8" stroke-width="4.2" stroke-linecap="round"/>
+                  <line x1="116" y1="36" x2="114.5" y2="44" stroke="#364652" stroke-width="2.2" stroke-linecap="round"/>
+                  <line x1="120" y1="36" x2="121.5" y2="44" stroke="#364652" stroke-width="2.2" stroke-linecap="round"/>
+                </g>
+                <g class="pax-person" data-x="142" data-mul="1.05" transform="rotate(0 142 44)">
+                  <circle cx="142" cy="20.5" r="3.4" fill="#ecd0ba"/>
+                  <line x1="142" y1="24.5" x2="142" y2="36" stroke="#e98aa6" stroke-width="4.2" stroke-linecap="round"/>
+                  <line x1="140" y1="36" x2="138.5" y2="44" stroke="#313f4b" stroke-width="2.3" stroke-linecap="round"/>
+                  <line x1="144" y1="36" x2="145.5" y2="44" stroke="#313f4b" stroke-width="2.3" stroke-linecap="round"/>
+                </g>
+                <g class="pax-person" data-x="166" data-mul="1.15" transform="rotate(0 166 44)">
+                  <circle cx="166" cy="20" r="3.5" fill="#e5c5ae"/>
+                  <line x1="166" y1="24" x2="166" y2="36" stroke="#5ec9b8" stroke-width="4.3" stroke-linecap="round"/>
+                  <line x1="164" y1="36" x2="162.5" y2="44" stroke="#2c3a44" stroke-width="2.3" stroke-linecap="round"/>
+                  <line x1="168" y1="36" x2="169.5" y2="44" stroke="#2c3a44" stroke-width="2.3" stroke-linecap="round"/>
+                </g>
+                <g class="pax-person" data-x="189" data-mul="0.90" transform="rotate(0 189 44)">
+                  <circle cx="189" cy="22" r="3.2" fill="#f3d8c4"/>
+                  <line x1="189" y1="25.5" x2="189" y2="36.5" stroke="#f0d264" stroke-width="4.0" stroke-linecap="round"/>
+                  <line x1="187" y1="36.5" x2="185.5" y2="44" stroke="#364856" stroke-width="2.2" stroke-linecap="round"/>
+                  <line x1="191" y1="36.5" x2="192.5" y2="44" stroke="#364856" stroke-width="2.2" stroke-linecap="round"/>
+                </g>
               </g>
-              <g class="pax-person" data-x="70" data-mul="0.86" transform="rotate(0 70 44)">
-                <circle cx="70" cy="22.5" r="3.2" fill="#f5dcc9"/>
-                <line x1="70" y1="26" x2="70" y2="36.5" stroke="#f2a65a" stroke-width="4.0" stroke-linecap="round"/>
-                <line x1="68" y1="36.5" x2="66.5" y2="44" stroke="#3c4c57" stroke-width="2.2" stroke-linecap="round"/>
-                <line x1="72" y1="36.5" x2="73.5" y2="44" stroke="#3c4c57" stroke-width="2.2" stroke-linecap="round"/>
-              </g>
-              <g class="pax-person" data-x="94" data-mul="1.12" transform="rotate(0 94 44)">
-                <circle cx="94" cy="19.5" r="3.6" fill="#e2c2a8"/>
-                <line x1="94" y1="23.5" x2="94" y2="36" stroke="#d8e3e8" stroke-width="4.4" stroke-linecap="round"/>
-                <line x1="92" y1="36" x2="90.5" y2="44" stroke="#2a353d" stroke-width="2.3" stroke-linecap="round"/>
-                <line x1="96" y1="36" x2="97.5" y2="44" stroke="#2a353d" stroke-width="2.3" stroke-linecap="round"/>
-              </g>
-              <g class="pax-person" data-x="118" data-mul="0.96" transform="rotate(0 118 44)">
-                <circle cx="118" cy="21.5" r="3.4" fill="#f4dac7"/>
-                <line x1="118" y1="25.5" x2="118" y2="36" stroke="#c39be8" stroke-width="4.2" stroke-linecap="round"/>
-                <line x1="116" y1="36" x2="114.5" y2="44" stroke="#364652" stroke-width="2.2" stroke-linecap="round"/>
-                <line x1="120" y1="36" x2="121.5" y2="44" stroke="#364652" stroke-width="2.2" stroke-linecap="round"/>
-              </g>
-              <g class="pax-person" data-x="142" data-mul="1.05" transform="rotate(0 142 44)">
-                <circle cx="142" cy="20.5" r="3.4" fill="#ecd0ba"/>
-                <line x1="142" y1="24.5" x2="142" y2="36" stroke="#e98aa6" stroke-width="4.2" stroke-linecap="round"/>
-                <line x1="140" y1="36" x2="138.5" y2="44" stroke="#313f4b" stroke-width="2.3" stroke-linecap="round"/>
-                <line x1="144" y1="36" x2="145.5" y2="44" stroke="#313f4b" stroke-width="2.3" stroke-linecap="round"/>
-              </g>
-              <g class="pax-person" data-x="166" data-mul="1.15" transform="rotate(0 166 44)">
-                <circle cx="166" cy="20" r="3.5" fill="#e5c5ae"/>
-                <line x1="166" y1="24" x2="166" y2="36" stroke="#5ec9b8" stroke-width="4.3" stroke-linecap="round"/>
-                <line x1="164" y1="36" x2="162.5" y2="44" stroke="#2c3a44" stroke-width="2.3" stroke-linecap="round"/>
-                <line x1="168" y1="36" x2="169.5" y2="44" stroke="#2c3a44" stroke-width="2.3" stroke-linecap="round"/>
-              </g>
-              <g class="pax-person" data-x="189" data-mul="0.90" transform="rotate(0 189 44)">
-                <circle cx="189" cy="22" r="3.2" fill="#f3d8c4"/>
-                <line x1="189" y1="25.5" x2="189" y2="36.5" stroke="#f0d264" stroke-width="4.0" stroke-linecap="round"/>
-                <line x1="187" y1="36.5" x2="185.5" y2="44" stroke="#364856" stroke-width="2.2" stroke-linecap="round"/>
-                <line x1="191" y1="36.5" x2="192.5" y2="44" stroke="#364856" stroke-width="2.2" stroke-linecap="round"/>
-              </g>
-            </g>
-            <!-- 車輪 -->
-            <circle cx="38" cy="51.5" r="3" fill="#0d1317" stroke="#62727f" stroke-width="1"/>
-            <circle cx="174" cy="51.5" r="3" fill="#0d1317" stroke="#62727f" stroke-width="1"/>
-          </svg>
-          <div class="comfort-bar-row">
+              <circle cx="38" cy="51.5" r="3" fill="#0d1317" stroke="#62727f" stroke-width="1"/>
+              <circle cx="174" cy="51.5" r="3" fill="#0d1317" stroke="#62727f" stroke-width="1"/>
+            </svg>
             <div class="comfort-bar-bg">
               <div id="comfort-bar" class="comfort-bar"></div>
             </div>
-            <span id="gforce-label" class="gforce-label">0.00 m/s²</span>
-          </div>
-        </aside>
+          </aside>
 
-        <!-- 中央：可拖曳連續無段主控推桿（Citadis 305） -->
-        <div class="controller-cluster" role="group" aria-label="無段電門與煞車主控桿">
-          <div class="analog-row">
-            <span id="hud-notch-label" class="notch-chip">N 惰行</span>
-            <input id="throttle-slider" class="throttle-slider" type="range" min="-125" max="100" step="1" value="0" aria-label="無段電門與煞車推桿（負值煞車、0惰行、正值加速）">
-            <span id="hud-accel-cmd" class="accel-cmd">0%</span>
-          </div>
-          <div class="notch-bar" id="notch-bar">
-            <button type="button" class="notch-btn is-eb" data-val="-125" aria-label="緊急煞車 EB">EB</button>
-            <button type="button" class="notch-btn is-b" data-val="-100" aria-label="最大常用煞車 B5">B5</button>
-            <button type="button" class="notch-btn is-b" data-val="-70" aria-label="煞車 B3">B3</button>
-            <button type="button" class="notch-btn is-b" data-val="-35" aria-label="輕煞車 B1">B1</button>
-            <button type="button" class="notch-btn is-n is-active" data-val="0" aria-label="惰行 N">N</button>
-            <button type="button" class="notch-btn is-p" data-val="25" aria-label="微電門 P1">P1</button>
-            <button type="button" class="notch-btn is-p" data-val="55" aria-label="電門 P2">P2</button>
-            <button type="button" class="notch-btn is-p" data-val="80" aria-label="電門 P3">P3</button>
-            <button type="button" class="notch-btn is-p" data-val="100" aria-label="全速電門 P4">P4</button>
-          </div>
-          <div class="step-controls">
-            <button id="btn-brake" type="button" class="step-btn brake" aria-label="微幅減速煞車 (S)">▼ 煞車 (S)</button>
-            <button id="btn-coast" type="button" class="step-btn coast" aria-label="惰行 N (X)">N 惰行</button>
-            <button id="btn-accel" type="button" class="step-btn accel" aria-label="微幅加速電門 (W)">▲ 加速 (W)</button>
+          <!-- 可拖曳連續無段主控推桿（Citadis 305） -->
+          <div class="controller-cluster" role="group" aria-label="無段電門與煞車主控桿">
+            <div class="analog-row">
+              <span id="hud-notch-label" class="notch-chip">N 惰行</span>
+              <input id="throttle-slider" class="throttle-slider" type="range" min="-125" max="100" step="1" value="0" aria-label="無段電門與煞車推桿（負值煞車、0惰行、正值加速）">
+              <span id="hud-accel-cmd" class="accel-cmd">0%</span>
+            </div>
+            <div class="notch-bar" id="notch-bar">
+              <button type="button" class="notch-btn is-eb" data-val="-125" aria-label="緊急煞車 EB">EB</button>
+              <button type="button" class="notch-btn is-b" data-val="-100" aria-label="最大常用煞車 B5">B5</button>
+              <button type="button" class="notch-btn is-b" data-val="-70" aria-label="煞車 B3">B3</button>
+              <button type="button" class="notch-btn is-b" data-val="-35" aria-label="輕煞車 B1">B1</button>
+              <button type="button" class="notch-btn is-n is-active" data-val="0" aria-label="惰行 N">N</button>
+              <button type="button" class="notch-btn is-p" data-val="25" aria-label="微電門 P1">P1</button>
+              <button type="button" class="notch-btn is-p" data-val="55" aria-label="電門 P2">P2</button>
+              <button type="button" class="notch-btn is-p" data-val="80" aria-label="電門 P3">P3</button>
+              <button type="button" class="notch-btn is-p" data-val="100" aria-label="全速電門 P4">P4</button>
+            </div>
+            <div class="step-controls">
+              <button id="btn-brake" type="button" class="step-btn brake" aria-label="微幅減速煞車 (S)">▼ 煞車 (S)</button>
+              <button id="btn-coast" type="button" class="step-btn coast" aria-label="惰行 N (X)">N 惰行</button>
+              <button id="btn-accel" type="button" class="step-btn accel" aria-label="微幅加速電門 (W)">▲ 加速 (W)</button>
+            </div>
           </div>
         </div>
 
-        <!-- 右側：警鈴與音效 -->
+        <!-- 右側：F/R 方向開關、警鈴與音效 -->
         <div class="action-cluster">
+          <div class="reverser-row" role="group" aria-label="前進後退方向開關">
+            <button id="btn-dir-f" type="button" class="dir-btn is-active" aria-pressed="true" aria-label="前進檔 F">F 前</button>
+            <button id="btn-dir-r" type="button" class="dir-btn" aria-pressed="false" aria-label="慢速倒車檔 R（限速 5 km/h）">R 退</button>
+          </div>
           <button id="btn-bell" type="button" class="bell-btn" aria-label="鳴放警鈴叮噹聲 (空白鍵)">
             🔔 警鈴
             <small>Space</small>
@@ -328,7 +360,9 @@
         <h2>真實操作與安全守則</h2>
         <ul>
           <li><strong>無段主控推桿</strong>：支援<strong>滑鼠滾輪微調（±5%，按住 <kbd>Shift</kbd> 為 ±1%，過 <code>N</code> 點有定位吸附；不會誤觸 <code>EB</code>）</strong>、拖曳滑桿，或按 <kbd>W</kbd>/<kbd>S</kbd> 小步推進（每下 15%），<kbd>X</kbd> 回 <code>N</code> 惰行，<kbd>E</kbd> 急煞 <code>EB</code>，<kbd>Space</kbd> 雙響叮噹警鈴。</li>
-          <li><strong>限速輔助</strong>：預設關閉（純寫實手動操控，可真實超過 25/40/50 速限一路飆向 Citadis 305 設計極速 70 km/h！）；若想輕鬆練習，可按頂部「限速輔助」開啟自動防超速。</li>
+          <li><strong>限速輔助與 +5 km/h 容許帶</strong>：預設關閉輔助（可超過速限飆至 70 km/h）；限速線右側有 <strong>+5 km/h 黃色寬容帶</strong>（如 25→30、40→45 皆不警告、不扣分）。</li>
+          <li><strong>3D AR 號誌框與停止線距離</strong>：接近路口時直接於實景號誌框出動態目標框與即時白燈，並在軌道上繪製透視停止線與剩餘公尺數。</li>
+          <li><strong>F / R 慢速倒車</strong>：完全停妥（<code>0 km/h</code>）後可切換 <code>R 退</code>（限速 <code>5 km/h</code>）微調退回停止線內。</li>
           <li><strong>專用五態白燈號誌</strong>：左上燈箱預告前方路口 — <strong>橫線固定</strong>＝停止不可越線；<strong>橫線＋三角閃爍</strong>＝已感應優先需求仍須停等；<strong>橫線＋三角固定</strong>＝準備轉綠；<strong>直線固定</strong>＝通行；<strong>直線閃爍</strong>＝快轉停止。</li>
           <li><strong>乘客慣性與事故</strong>：依據 <strong>Citadis 305</strong> 真實參數（最大加速 <code>1.3 m/s²</code>、常用煞車 <code>1.2 m/s²</code>、急煞 <code>2.5 m/s²</code>）與急衝值（Jerk）計算慣性。急煞／猛催會讓乘客抱怨扣分；若發生<strong>乘客跌倒（舒適度歸零）、闖橫線紅燈、重大超速或嚴重過走</strong>，將立即停駛並顯示 <strong>YOU ARE FIRED.</strong></li>
         </ul>

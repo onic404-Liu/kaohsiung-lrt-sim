@@ -252,31 +252,110 @@ html, body {
   to { transform: scale(1) translateY(0); opacity: 1; }
 }
 
-/* 單節車廂透視乘客舒適度卡片（移至下方操控區） */
+.center-warning[hidden],
+.hazard-layer[hidden] {
+  display: none !important;
+}
+
+/* 畫面正中央大型醒目警告號誌（超速 / 停止 / 車輛闖入） */
+.center-warning {
+  position: absolute;
+  inset-block-start: 34%;
+  inset-inline-start: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 15;
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.55rem 1.15rem;
+  border-radius: 16px;
+  background: rgba(185, 28, 34, 0.90);
+  border: 2.5px solid #ffd8d9;
+  color: #fff;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
+  pointer-events: none;
+  max-inline-size: min(90vw, 440px);
+  animation: cw-pulse 0.65s ease-in-out infinite alternate;
+}
+.center-warning.is-amber {
+  background: rgba(217, 132, 14, 0.92);
+  border-color: #fff1b8;
+  color: #16181a;
+}
+.cw-icon { font-size: clamp(1.4rem, 1.1rem + 1.2vw, 2rem); line-height: 1; }
+.cw-text { display: flex; flex-direction: column; }
+.cw-text strong { font-size: clamp(0.95rem, 0.8rem + 0.7vw, 1.3rem); font-weight: 900; letter-spacing: 0.04em; }
+.cw-text span { font-size: clamp(0.72rem, 0.65rem + 0.3vw, 0.86rem); font-weight: 700; opacity: 0.95; }
+@keyframes cw-pulse {
+  from { transform: translate(-50%, -50%) scale(0.97); }
+  to { transform: translate(-50%, -50%) scale(1.03); }
+}
+
+/* 突發闖入車輛層（依距離透視縮放橫越軌道） */
+.hazard-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  pointer-events: none;
+  overflow: hidden;
+}
+.hazard-car {
+  position: absolute;
+  inset-block-start: 56%;
+  inset-inline-start: 50%;
+  inline-size: 180px;
+  transform-origin: 50% 80%;
+  will-change: transform;
+}
+.hazard-car-svg { inline-size: 100%; block-size: auto; display: block; filter: drop-shadow(0 8px 14px rgba(0,0,0,0.45)); }
+.hazard-alert-tag {
+  position: absolute;
+  inset-block-start: -22px;
+  inset-inline-start: 50%;
+  transform: translateX(-50%);
+  padding: 0.14rem 0.45rem;
+  border-radius: 99px;
+  background: #e5484d;
+  color: #fff;
+  font-weight: 900;
+  font-size: 0.72rem;
+  white-space: nowrap;
+  border: 1.5px solid #fff;
+}
+
+/* 單節車廂透視置於推桿正上方（依草圖配置） */
+.controller-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.32rem;
+  flex: 1 1 320px;
+  max-inline-size: 480px;
+  min-inline-size: 0;
+}
+
 .cabin-comfort-card {
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 0.22rem;
-  background: var(--surface-strong);
+  gap: 0.14rem;
+  background: rgba(11, 17, 24, 0.86);
   border: 1px solid var(--border);
-  border-radius: 14px;
-  padding: 0.38rem 0.58rem;
-  backdrop-filter: blur(12px);
-  inline-size: 212px;
-  flex-shrink: 0;
+  border-radius: 12px;
+  padding: 0.28rem 0.58rem;
+  backdrop-filter: blur(10px);
+  inline-size: min(100%, 340px);
 }
 
 .cabin-comfort-card.is-warn { border-color: var(--warn-amber); }
 .cabin-comfort-card.is-danger { border-color: var(--danger-red); }
 
-.cabin-svg { inline-size: 100%; block-size: 46px; display: block; }
-.comfort-head { display: flex; justify-content: space-between; align-items: baseline; font-size: 0.68rem; gap: 0.4rem; }
+.cabin-svg { inline-size: 100%; block-size: 40px; display: block; }
+.comfort-head { display: flex; justify-content: space-between; align-items: baseline; font-size: 0.66rem; gap: 0.5rem; }
 .comfort-head strong { font-variant-numeric: tabular-nums; color: #b7f5ca; }
-.comfort-bar-row { display: flex; align-items: center; gap: 0.4rem; }
-.comfort-bar-bg { flex: 1; block-size: 6px; border-radius: 99px; background: rgba(255, 255, 255, 0.15); overflow: hidden; }
+.comfort-bar-bg { block-size: 5px; border-radius: 99px; background: rgba(255, 255, 255, 0.15); overflow: hidden; }
 .comfort-bar { block-size: 100%; inline-size: 100%; background: var(--lrt-green-bright); transition: inline-size 0.12s linear, background-color 0.2s; }
-.gforce-label { font-size: 0.64rem; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.gforce-label { font-size: 0.62rem; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 /* 進站距離尺 + 預估煞停點 + 俯視 CCTV 對位小圖 */
 .stop-panel {
@@ -376,7 +455,7 @@ html, body {
 .hud-bottom {
   display: flex;
   flex-wrap: wrap;
-  align-items: stretch;
+  align-items: flex-end;
   justify-content: center;
   gap: 0.45rem;
   padding-inline: max(0.55rem, env(safe-area-inset-left, 0px)) max(0.55rem, env(safe-area-inset-right, 0px));
@@ -422,8 +501,9 @@ html, body {
   background: rgba(229, 72, 77, 0.32);
   overflow: hidden;
 }
-.speed-safe-band { position: absolute; inset-block: 0; inset-inline-start: 0; inline-size: 50%; background: rgba(52, 208, 111, 0.32); }
-.speed-limit-tick { position: absolute; inset-block: 0; inset-inline-start: 50%; inline-size: 2px; background: #fff; z-index: 2; }
+.speed-safe-band { position: absolute; inset-block: 0; inset-inline-start: 0; inline-size: 35%; background: rgba(52, 208, 111, 0.36); }
+.speed-tol-band { position: absolute; inset-block: 0; inset-inline-start: 35%; inline-size: 7.1%; background: rgba(244, 180, 41, 0.55); }
+.speed-limit-tick { position: absolute; inset-block: 0; inset-inline-start: 35%; inline-size: 2px; background: #fff; z-index: 2; }
 .speed-fill { position: absolute; inset-block: 0; inset-inline-start: 0; inline-size: 0%; background: var(--lrt-green-bright); border-radius: 99px; }
 
 .score-row { display: flex; align-items: center; justify-content: space-between; gap: 0.4rem; font-size: 0.7rem; }
@@ -435,8 +515,7 @@ html, body {
   display: flex;
   flex-direction: column;
   gap: 0.32rem;
-  flex: 1 1 300px;
-  max-inline-size: 480px;
+  inline-size: 100%;
   min-inline-size: 0;
 }
 
@@ -497,7 +576,22 @@ html, body {
 .step-btn.accel { background: rgba(34, 160, 85, 0.92); }
 .step-btn:active { transform: translateY(1px); }
 
-.action-cluster { display: flex; flex-direction: column; justify-content: center; gap: 0.32rem; }
+.action-cluster { display: flex; flex-direction: column; justify-content: center; gap: 0.28rem; }
+.reverser-row { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; }
+.dir-btn {
+  min-block-size: max(var(--target-size), 28px);
+  padding: 0.15rem 0.35rem;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.68rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+.dir-btn.is-active { background: var(--lrt-green); color: #fff; border-color: #fff; }
+.dir-btn.is-rev.is-active { background: var(--warn-amber); color: #16181a; border-color: #fff; }
 .bell-btn {
   min-block-size: max(var(--target-size), 42px);
   min-inline-size: 78px;
@@ -717,9 +811,10 @@ dialog[open]::backdrop {
   }
   .hud-bottom { gap: 0.28rem; }
   .speed-cluster { inline-size: 100%; padding: 0.28rem 0.55rem; gap: 0.16rem; }
-  .cabin-comfort-card { inline-size: 100%; padding: 0.28rem 0.5rem; gap: 0.14rem; }
-  .cabin-svg { block-size: 38px; }
-  .controller-cluster { flex: 1 1 200px; padding: 0.32rem 0.45rem; gap: 0.24rem; }
+  .controller-stack { inline-size: 100%; gap: 0.2rem; flex: 1 1 100%; }
+  .cabin-comfort-card { inline-size: 100%; padding: 0.22rem 0.48rem; gap: 0.12rem; }
+  .cabin-svg { block-size: 32px; }
+  .controller-cluster { padding: 0.32rem 0.45rem; gap: 0.24rem; }
   .notch-btn { font-size: 0.56rem; min-block-size: 22px; }
   .action-cluster { flex-direction: row; padding: 0.32rem 0.45rem; }
   .bell-btn { min-inline-size: 62px; font-size: 0.76rem; }

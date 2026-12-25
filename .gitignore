@@ -1,0 +1,8 @@
+# 排除龐大中間渲染圖檔（473 MB 原始 PNG），保留最終壓縮串流包 web/packs/ (50 MB)
+renders/
+*.blend1
+*.blend2
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db

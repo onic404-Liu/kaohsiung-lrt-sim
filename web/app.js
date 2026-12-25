@@ -1,0 +1,1201 @@
+// 高雄輕軌模擬器 v2（C28 高雄高工站 ➔ C27 灣仔內站）
+// - 真實 Alstom Citadis 305 連續無段推桿物理（1.30 m/s² 加速、1.20 m/s² 常用煞車、2.50 m/s² EB）
+// - 縱向慣性加速度 + 急衝值 (Jerk) + 乘客抱怨氣泡 + 重大事故立即停駛「YOU ARE FIRED.」
+// - 高雄輕軌專用五態白燈號誌預告器（橫線／橫線+閃三角／橫線+固三角／直線／閃直線）
+// - 進站即時「預估煞停點」+ 俯視 5 節車廂對位 CCTV
+
+import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js";
+
+// ---------- Fallbacks for older browsers ----------
+if (!("closedBy" in HTMLDialogElement.prototype)) {
+  const outside = (e, d) => {
+    const r = d.getBoundingClientRect();
+    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+  };
+  for (const dialog of document.querySelectorAll('dialog[closedby="any"]')) {
+    let downOut = false;
+    dialog.addEventListener("pointerdown", (e) => { downOut = outside(e, dialog); });
+    dialog.addEventListener("pointerup", (e) => { if (downOut && outside(e, dialog)) dialog.close(); });
+  }
+}
+if (!("commandForElement" in HTMLButtonElement.prototype)) {
+  for (const btn of document.querySelectorAll('button[command="show-modal"][commandfor]')) {
+    btn.addEventListener("click", () => {
+      const dlg = document.getElementById(btn.getAttribute("commandfor"));
+      if (dlg && typeof dlg.showModal === "function") dlg.showModal();
+    });
+  }
+}
+
+// ---------- Web Audio 合成音效 ----------
+class LrtAudio {
+  constructor() {
+    this.enabled = true;
+    this.ctx = null;
+    this.motorOsc = null;
+    this.motorGain = null;
+  }
+
+  ensure() {
+    if (!this.enabled) return null;
+    if (!this.ctx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      this.ctx = new AC();
+      this.motorOsc = this.ctx.createOscillator();
+      this.motorOsc.type = "triangle";
+      this.motorGain = this.ctx.createGain();
+      this.motorGain.gain.value = 0.0;
+      const filt = this.ctx.createBiquadFilter();
+      filt.type = "lowpass";
+      filt.frequency.value = 420;
+      this.motorOsc.connect(filt).connect(this.motorGain).connect(this.ctx.destination);
+      this.motorOsc.start();
+    }
+    if (this.ctx.state === "suspended") this.ctx.resume().catch(() => {});
+    return this.ctx;
+  }
+
+  updateMotor(speedKmh) {
+    if (!this.ctx || !this.motorGain || !this.motorOsc) return;
+    if (!this.enabled || speedKmh < 0.8) {
+      this.motorGain.gain.setTargetAtTime(0.0, this.ctx.currentTime, 0.08);
+      return;
+    }
+    const t = Math.min(1, speedKmh / 50);
+    this.motorOsc.frequency.setTargetAtTime(110 + t * 240, this.ctx.currentTime, 0.08);
+    this.motorGain.gain.setTargetAtTime(0.015 + t * 0.025, this.ctx.currentTime, 0.1);
+  }
+
+  playClick() {
+    const ctx = this.ensure();
+    if (!ctx) return;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = "square";
+    osc.frequency.setValueAtTime(520, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(180, ctx.currentTime + 0.03);
+    g.gain.setValueAtTime(0.035, ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.035);
+    osc.connect(g).connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.04);
+  }
+
+  playBell() {
+    const ctx = this.ensure();
+    if (!ctx) return;
+    [0, 0.19].forEach((offset, i) => {
+      const t0 = ctx.currentTime + offset;
+      const osc = ctx.createOscillator();
+      const osc2 = ctx.createOscillator();
+      const g = ctx.createGain();
+      const base = i === 0 ? 1175 : 988;
+      osc.frequency.setValueAtTime(base, t0);
+      osc2.frequency.setValueAtTime(base * 2.01, t0);
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.linearRampToValueAtTime(0.11, t0 + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0008, t0 + 0.42);
+      osc.connect(g);
+      osc2.connect(g);
+      g.connect(ctx.destination);
+      osc.start(t0);
+      osc2.start(t0);
+      osc.stop(t0 + 0.44);
+      osc2.stop(t0 + 0.44);
+    });
+  }
+
+  playWarnBeep() {
+    const ctx = this.ensure();
+    if (!ctx) return;
+    const t0 = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = "sawtooth";
+    osc.frequency.setValueAtTime(640, t0);
+    osc.frequency.setValueAtTime(480, t0 + 0.09);
+    g.gain.setValueAtTime(0.05, t0);
+    g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.19);
+    osc.connect(g).connect(ctx.destination);
+    osc.start(t0);
+    osc.stop(t0 + 0.21);
+  }
+
+  playFiredAlarm() {
+    const ctx = this.ensure();
+    if (!ctx) return;
+    [0, 0.22, 0.44].forEach((off) => {
+      const t0 = ctx.currentTime + off;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = "sawtooth";
+      osc.frequency.setValueAtTime(220, t0);
+      osc.frequency.linearRampToValueAtTime(110, t0 + 0.19);
+      g.gain.setValueAtTime(0.11, t0);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.21);
+      osc.connect(g).connect(ctx.destination);
+      osc.start(t0);
+      osc.stop(t0 + 0.22);
+    });
+  }
+
+  playArrivalChime() {
+    const ctx = this.ensure();
+    if (!ctx) return;
+    [523.25, 659.25, 783.99, 1046.5].forEach((freq, i) => {
+      const t0 = ctx.currentTime + i * 0.14;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.frequency.setValueAtTime(freq, t0);
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.linearRampToValueAtTime(0.075, t0 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.55);
+      osc.connect(g).connect(ctx.destination);
+      osc.start(t0);
+      osc.stop(t0 + 0.58);
+    });
+  }
+}
+
+async function inflateZlib(uint8) {
+  const ds = new DecompressionStream("deflate");
+  const writer = ds.writable.getWriter();
+  writer.write(uint8);
+  writer.close();
+  return new Uint8Array(await new Response(ds.readable).arrayBuffer());
+}
+
+// ---------- GLSL Shader ----------
+const VERT_SHADER = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = vec4(position.xy, 0.0, 1.0);
+  }
+`;
+
+const FRAG_SHADER = /* glsl */ `
+  precision highp float;
+  varying vec2 vUv;
+  uniform sampler2D uColorA;
+  uniform sampler2D uColorB;
+  uniform sampler2D uDepthA;
+  uniform sampler2D uDepthB;
+  uniform float uBlend;
+  uniform float uDeltaS;
+  uniform float uFovA;
+  uniform float uFovB;
+  uniform float uAspect;
+  uniform float uTime;
+  uniform float uZMax;
+  uniform float uHasTwo;
+
+  float sampleDepthMeters(sampler2D dTex, vec2 uv) {
+    vec2 rg = texture2D(dTex, uv).rg;
+    float hi = floor(rg.r * 255.0 + 0.5);
+    float lo = floor(rg.g * 255.0 + 0.5);
+    return ((hi * 256.0 + lo) / 65535.0) * uZMax;
+  }
+
+  vec2 parallaxUv(vec2 uv, float depthM, float shiftMeters, float fovDeg) {
+    float z = max(depthM, 2.2);
+    float zPrime = max(1.0, z - shiftMeters);
+    float scale = clamp(z / zPrime, 0.88, 1.16);
+    float fovFactor = tan(radians(fovDeg * 0.5)) / tan(radians(62.0 * 0.5));
+    return ((uv - 0.5) / (scale * fovFactor)) + 0.5;
+  }
+
+  vec3 renderSky(vec2 uv, float time) {
+    float h = clamp((uv.y - 0.46) / 0.54, 0.0, 1.0);
+    vec3 horizon = vec3(0.84, 0.91, 0.97);
+    vec3 zenith = vec3(0.28, 0.56, 0.86);
+    vec3 col = mix(horizon, zenith, pow(h, 0.65));
+    vec2 sunDir = vec2(0.76, 0.84);
+    float sd = length((uv - sunDir) * vec2(uAspect, 1.0));
+    col += vec3(1.0, 0.95, 0.84) * smoothstep(0.45, 0.0, sd) * 0.28;
+    if (uv.y > 0.46) {
+      vec2 cu = vec2(uv.x * uAspect * 2.2 - time * 0.014, uv.y * 5.2);
+      float c1 = sin(cu.x * 1.45 + sin(cu.y * 1.9) * 1.2) * cos(cu.y * 1.25 + cu.x * 0.55);
+      float c2 = sin(cu.x * 3.1 - cu.y * 2.1) * 0.48;
+      float cloud = smoothstep(0.08, 0.72, (c1 + c2) * 0.58 + 0.18) * smoothstep(0.46, 0.66, uv.y);
+      col = mix(col, vec3(0.99, 0.995, 1.0), cloud * 0.62);
+    }
+    return col;
+  }
+
+  vec2 coverUv(vec2 uv, float viewAspect, float srcAspect) {
+    vec2 c = uv - 0.5;
+    if (viewAspect > srcAspect) c.y *= (srcAspect / viewAspect);
+    else c.x *= (viewAspect / srcAspect);
+    return c + 0.5;
+  }
+
+  void main() {
+    vec2 baseUv = coverUv(vUv, uAspect, 16.0 / 9.0);
+    float dA = sampleDepthMeters(uDepthA, clamp(baseUv, vec2(0.001), vec2(0.999)));
+    vec4 colA = texture2D(uColorA, clamp(parallaxUv(baseUv, dA, uDeltaS * uBlend, uFovA), vec2(0.001), vec2(0.999)));
+    vec4 sceneCol = colA;
+    if (uHasTwo > 0.5) {
+      float dB = sampleDepthMeters(uDepthB, clamp(baseUv, vec2(0.001), vec2(0.999)));
+      vec4 colB = texture2D(uColorB, clamp(parallaxUv(baseUv, dB, -uDeltaS * (1.0 - uBlend), uFovB), vec2(0.001), vec2(0.999)));
+      float wA = 1.0 - uBlend;
+      float wB = uBlend;
+      float aMix = colA.a * wA + colB.a * wB;
+      vec3 rgbMix = aMix > 0.001 ? (colA.rgb * colA.a * wA + colB.rgb * colB.a * wB) / aMix : colA.rgb;
+      sceneCol = vec4(rgbMix, aMix);
+    }
+    vec3 sky = renderSky(vUv, uTime);
+    gl_FragColor = vec4(mix(sky, sceneCol.rgb, clamp(sceneCol.a, 0.0, 1.0)), 1.0);
+  }
+`;
+
+// ---------- 路線與專用號誌定義 ----------
+const ZONE_LABELS = {
+  c28_station_jianguo: "C28 高雄高工站 · 建工路口",
+  dashun_corridor_1: "大順二路雨豆樹綠色隧道",
+  wanzhong_crossing: "灣中街平交路口",
+  dashun_corridor_2: "大順二路雨豆樹綠廊（近富邦／725號大樓）",
+  zhuangjing_crossing: "莊敬路平交路口（西南角停車場）",
+  dashun_corridor_3: "大順二路綠廊（Honda／萬家福鼎山店）",
+  c27_station_treehole: "C27 灣仔內站 · 鼎山街口（前方樹洞月台）",
+};
+
+const COMPLAINTS = [
+  "「唉唷！阿伯差點飛出去啦！」",
+  "「司機大哥順一點好不好～」",
+  "「我的珍珠奶茶打翻了啦！」",
+  "「抓緊扶手！剛剛煞太猛了！」",
+  "「好晃喔～乘客都要吐了！」",
+  "「喂！你是在開雲霄飛車逆？」",
+];
+
+function createSignals() {
+  return [
+    { name: "建工路口", stopS: 73.2, sEnd: 115.0, limit: 25, bellS: 72, state: "go_solid", callTriggered: false, timer: 0, passed: false, belled: false },
+    { name: "灣中街口", stopS: 324.5, sEnd: 342.0, limit: 35, bellS: 308, state: "go_solid", callTriggered: false, timer: 0, passed: false, belled: false },
+    { name: "莊敬路口", stopS: 529.5, sEnd: 552.0, limit: 35, bellS: 512, state: "stop_bar", callTriggered: false, timer: 0, passed: false, belled: false },
+    { name: "鼎山街口", stopS: 751.2, sEnd: 794.0, limit: 25, bellS: 745, state: "stop_bar", callTriggered: false, timer: 0, passed: false, belled: false },
+  ];
+}
+
+const SIGNAL_TEXT = {
+  stop_bar: "橫線停止",
+  confirm_flash: "三角閃・已感應",
+  prepare_solid: "三角固・準備轉綠",
+  go_solid: "直線通行",
+  go_flash: "閃直・即將停止",
+};
+
+class LrtSimulatorV2 {
+  constructor() {
+    this.audio = new LrtAudio();
+    this.manifest = null;
+    this.frames = [];
+    this.loadedFrames = new Map();
+
+    // v2 物理狀態（Citadis 305 真實參數）
+    this.s = 66.0;
+    this.speed = 0.0;        // m/s
+    this.accel = 0.0;        // m/s²（實際縱向加速度）
+    this.prevAccel = 0.0;
+    this.jerk = 0.0;         // m/s³
+    this.handleVal = 0;      // -125 (EB) .. -100 (B5) .. 0 (N) .. +100 (P4)
+    this.limitAssist = false; // 預設純寫實手動控速（可超過速限至設計極速 70 km/h！）
+
+    // 乘客安全與警告狀態（目前將原 FIRED 條件改為「嚴重警告」，不中斷遊戲！）
+    this.comfort = 100.0;
+    this.complaints = 0;
+    this.complaintCooldown = 0;
+    this.seriousWarnings = 0;
+    this.warningCooldown = 0;
+    this.score = 100;
+    this.elapsed = 0.0;
+    this.started = false;
+    this.finishedC27 = false;
+    this.fired = false;
+    this.endingPhase = "none";   // none | braking | pause | shown
+    this.endingTimer = 0;
+    this.endingReason = "";
+    this.endingSpeedKmh = 0;
+    this.endingPos = 0;
+    this.arrivalPending = false;
+    this.arrivalTimer = 0;
+    this.arrivalRemM = 0;
+    this.unlockedTreeHole = false;
+    this.overspeedCount = 0;
+    this.overspeedCooldown = 0;
+    this.severeOverspeedTimer = 0;
+    this.ebHighSpeedCount = 0;
+    this.toastTimer = 0;
+    this.complaintTimer = 0;
+    this.camPitch = 0;
+    this.camShake = 0;
+    this.signals = createSignals();
+
+    // DOM Elements
+    this.viewRig = document.getElementById("view-rig");
+    this.glCanvas = document.getElementById("gl-canvas");
+    this.fxCanvas = document.getElementById("fx-canvas");
+    this.fxCtx = this.fxCanvas.getContext("2d");
+    this.elVignette = document.getElementById("danger-vignette");
+    this.elZone = document.getElementById("hud-zone");
+    this.elLoadPill = document.getElementById("load-pill");
+    this.elBoot = document.getElementById("boot-overlay");
+    this.elBootStatus = document.getElementById("boot-status");
+    this.elBootBar = document.getElementById("boot-bar");
+    this.elSpeed = document.getElementById("hud-speed");
+    this.elLimit = document.getElementById("hud-limit");
+    this.elSpeedSafe = document.getElementById("speed-safe-band");
+    this.elSpeedTick = document.getElementById("speed-limit-tick");
+    this.elSpeedFill = document.getElementById("speed-fill");
+    this.elDist = document.getElementById("hud-dist");
+    this.elNotch = document.getElementById("hud-notch-label");
+    this.elAccelCmd = document.getElementById("hud-accel-cmd");
+    this.elSlider = document.getElementById("throttle-slider");
+    this.elScore = document.getElementById("hud-score-label");
+    this.elToast = document.getElementById("event-toast");
+    this.elComplaint = document.getElementById("complaint-bubble");
+
+    this.elSigBox = document.getElementById("signal-repeater");
+    this.elSigTri = document.getElementById("sig-tri");
+    this.elSigHor = document.getElementById("sig-hor");
+    this.elSigVer = document.getElementById("sig-ver");
+    this.elSigName = document.getElementById("sig-name");
+    this.elSigAspect = document.getElementById("sig-aspect-label");
+    this.elSigDist = document.getElementById("sig-dist-label");
+
+    this.elComfortBox = document.getElementById("comfort-widget");
+    this.elComfortBar = document.getElementById("comfort-bar");
+    this.elComfortPct = document.getElementById("comfort-pct");
+    this.elGForce = document.getElementById("gforce-label");
+    this.elPaxList = Array.from(document.querySelectorAll("#cabin-passengers .pax-person"));
+    this.elStrapList = Array.from(document.querySelectorAll("#cabin-straps .strap"));
+
+    this.elStopPanel = document.getElementById("stop-panel");
+    this.elStopDist = document.getElementById("stop-dist-text");
+    this.elRulerMarker = document.getElementById("ruler-marker");
+    this.elRulerPred = document.getElementById("ruler-pred");
+    this.elPredCaption = document.getElementById("pred-caption");
+    this.elCctvTrain = document.getElementById("cctv-train");
+
+    this.dlgResult = document.getElementById("result-dialog");
+    this.dlgFired = document.getElementById("fired-dialog");
+
+    this.leaves = Array.from({ length: 18 }, () => ({
+      x: Math.random(),
+      y: Math.random(),
+      size: 2.5 + Math.random() * 3.5,
+      vx: 0.045 + Math.random() * 0.055,
+      vy: 0.032 + Math.random() * 0.035,
+      rot: Math.random() * Math.PI * 2,
+      vrot: (Math.random() - 0.5) * 3.2,
+      col: Math.random() > 0.45 ? "rgba(128,176,84,0.68)" : "rgba(186,204,96,0.58)",
+    }));
+
+    this.initThree();
+    this.bindEvents();
+    this.bootstrap();
+  }
+
+  initThree() {
+    this.renderer = new THREE.WebGLRenderer({ canvas: this.glCanvas, antialias: false, powerPreference: "high-performance" });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+
+    const blankColor = new THREE.DataTexture(new Uint8Array([32, 64, 96, 0]), 1, 1, THREE.RGBAFormat);
+    blankColor.needsUpdate = true;
+    const blankDepth = new THREE.DataTexture(new Uint8Array([255, 255, 0, 255]), 1, 1, THREE.RGBAFormat);
+    blankDepth.minFilter = THREE.NearestFilter;
+    blankDepth.magFilter = THREE.NearestFilter;
+    blankDepth.generateMipmaps = false;
+    blankDepth.needsUpdate = true;
+
+    this.uniforms = {
+      uColorA: { value: blankColor },
+      uColorB: { value: blankColor },
+      uDepthA: { value: blankDepth },
+      uDepthB: { value: blankDepth },
+      uBlend: { value: 0.0 },
+      uDeltaS: { value: 0.0 },
+      uFovA: { value: 62.0 },
+      uFovB: { value: 62.0 },
+      uAspect: { value: 16 / 9 },
+      uTime: { value: 0.0 },
+      uZMax: { value: 250.0 },
+      uHasTwo: { value: 0.0 },
+    };
+
+    const mat = new THREE.ShaderMaterial({
+      vertexShader: VERT_SHADER,
+      fragmentShader: FRAG_SHADER,
+      uniforms: this.uniforms,
+      depthTest: false,
+      depthWrite: false,
+    });
+    this.scene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat));
+    this.onResize();
+  }
+
+  onResize() {
+    const w = this.glCanvas.clientWidth || window.innerWidth;
+    const h = this.glCanvas.clientHeight || window.innerHeight;
+    this.renderer.setSize(w, h, false);
+    this.uniforms.uAspect.value = w / Math.max(1, h);
+    this.fxCanvas.width = Math.round(w * Math.min(window.devicePixelRatio || 1, 1.5));
+    this.fxCanvas.height = Math.round(h * Math.min(window.devicePixelRatio || 1, 1.5));
+  }
+
+  bindEvents() {
+    window.addEventListener("resize", () => this.onResize());
+
+    this.elSlider.addEventListener("input", () => {
+      this.setHandle(parseInt(this.elSlider.value, 10), false);
+    });
+    this.elSlider.addEventListener("change", () => this.elSlider.blur());
+
+    for (const btn of document.querySelectorAll(".notch-btn")) {
+      btn.addEventListener("click", (e) => {
+        this.setHandle(parseInt(btn.dataset.val, 10), true);
+        e.currentTarget.blur();
+      });
+    }
+    const wireBlur = (id, fn) => {
+      document.getElementById(id).addEventListener("click", (e) => {
+        fn();
+        e.currentTarget.blur();
+      });
+    };
+    wireBlur("btn-accel", () => this.setHandle(Math.min(100, this.handleVal + 15), true));
+    wireBlur("btn-brake", () => this.setHandle(Math.max(-100, this.handleVal - 15), true));
+    wireBlur("btn-coast", () => this.setHandle(0, true));
+    wireBlur("btn-bell", () => this.ringBell());
+    wireBlur("btn-reset-top", () => this.resetRun());
+
+    const btnAssist = document.getElementById("btn-assist");
+    btnAssist.addEventListener("click", (e) => {
+      this.limitAssist = !this.limitAssist;
+      btnAssist.setAttribute("aria-pressed", String(this.limitAssist));
+      btnAssist.classList.toggle("is-on", this.limitAssist);
+      btnAssist.textContent = this.limitAssist ? "限速輔助：開" : "限速輔助：關";
+      this.showToast(this.limitAssist ? "已開啟限速輔助（自動平穩維持限速）" : "已切換寫實手動點放模式！", 2.0);
+      e.currentTarget.blur();
+    });
+
+    const btnAudio = document.getElementById("btn-audio");
+    btnAudio.addEventListener("click", (e) => {
+      this.audio.enabled = !this.audio.enabled;
+      btnAudio.setAttribute("aria-pressed", String(this.audio.enabled));
+      btnAudio.textContent = this.audio.enabled ? "🔊 音效開" : "🔇 音效關";
+      if (this.audio.enabled) this.audio.ensure();
+      e.currentTarget.blur();
+    });
+
+    this.dlgResult.addEventListener("close", () => {
+      const rv = this.dlgResult.returnValue;
+      this.dlgResult.returnValue = "";
+      if (rv === "restart") {
+        this.resetRun();
+      } else if (rv === "continue") {
+        this.unlockedTreeHole = true;
+        // 解除鼎山街口紅燈，讓玩家安心滑過路口看樹洞月台
+        const dingshan = this.signals[3];
+        if (dingshan) dingshan.state = "go_solid";
+        this.showToast("已解鎖樹洞月台近景段！鼎山街口已轉直桿綠燈 🌳", 4.0);
+      }
+    });
+
+    this.dlgFired.addEventListener("close", () => {
+      this.dlgFired.returnValue = "";
+      this.resetRun();
+    });
+
+    window.addEventListener("wheel", (e) => {
+      if (this.fired || this.endingPhase !== "none" || this.dlgResult.open || this.dlgFired.open || document.getElementById("info-dialog").open) return;
+      if (e.target.closest && e.target.closest(".info-scroll")) return;
+      if (Math.abs(e.deltaY) < 1) return;
+      e.preventDefault();
+      // 滾輪往上推加速、往下拉煞車；按住 Shift 進入 ±1% 超微調；上限夾在 -100 (B5) 避免誤滑觸發 EB 被炒魷魚
+      const step = e.shiftKey ? 1 : 5;
+      const delta = e.deltaY < 0 ? step : -step;
+      const prev = this.handleVal;
+      let next = Math.max(-100, Math.min(100, prev + delta));
+      // 跨過 0 惰行點時自動輕輕吸住 N 檔，手感像真實主控桿定位溝槽
+      if ((prev < 0 && next > 0) || (prev > 0 && next < 0)) next = 0;
+      const crossTick = next === 0 || Math.floor(prev / 15) !== Math.floor(next / 15);
+      this.setHandle(next, crossTick);
+    }, { passive: false });
+
+    window.addEventListener("keydown", (e) => {
+      if (this.dlgResult.open || this.dlgFired.open || document.getElementById("info-dialog").open) return;
+      if (e.code === "KeyW" || e.code === "ArrowUp") {
+        e.preventDefault();
+        this.setHandle(Math.min(100, this.handleVal + 15), !e.repeat);
+      } else if (e.code === "KeyS" || e.code === "ArrowDown") {
+        e.preventDefault();
+        this.setHandle(Math.max(-100, this.handleVal - 15), !e.repeat);
+      } else if (e.code === "KeyX") {
+        this.setHandle(0, true);
+      } else if (e.code === "KeyE") {
+        this.setHandle(-125, true);
+      } else if (e.code === "Space") {
+        e.preventDefault();
+        this.ringBell();
+      } else if (e.code === "KeyR") {
+        this.resetRun();
+      }
+    });
+  }
+
+  setHandle(val, clickSound = true) {
+    if (this.fired || this.endingPhase !== "none") return;
+    val = Math.max(-125, Math.min(100, Math.round(val)));
+    if (val === this.handleVal) return;
+    this.handleVal = val;
+    this.elSlider.value = String(val);
+    if (clickSound) this.audio.playClick();
+    if (val > 0) this.started = true;
+
+    // 標籤更新
+    if (val <= -115) this.elNotch.textContent = "EB 緊急";
+    else if (val < -80) this.elNotch.textContent = "B5 強煞";
+    else if (val < -50) this.elNotch.textContent = "B3~B4";
+    else if (val < -5) this.elNotch.textContent = "B1~B2";
+    else if (val <= 5) this.elNotch.textContent = "N 惰行";
+    else if (val < 38) this.elNotch.textContent = "P1 微力";
+    else if (val < 68) this.elNotch.textContent = "P2 加速";
+    else if (val < 90) this.elNotch.textContent = "P3 加速";
+    else this.elNotch.textContent = "P4 全速";
+
+    this.elAccelCmd.textContent = val <= -115 ? "EB" : `${val > 0 ? "+" : ""}${val}%`;
+
+    // 更新快捷按鈕高亮（取最接近者）
+    let bestBtn = null;
+    let bestDiff = 999;
+    for (const btn of document.querySelectorAll(".notch-btn")) {
+      btn.classList.remove("is-active");
+      const diff = Math.abs(parseInt(btn.dataset.val, 10) - val);
+      if (diff < bestDiff) { bestDiff = diff; bestBtn = btn; }
+    }
+    if (bestBtn && bestDiff <= 15) bestBtn.classList.add("is-active");
+  }
+
+  ringBell() {
+    if (this.fired) return;
+    this.audio.playBell();
+    let matched = false;
+    for (const sig of this.signals) {
+      if (Math.abs(this.s - sig.bellS) <= 34.0 || (this.s >= sig.stopS - 20 && this.s <= sig.sEnd)) {
+        if (!sig.belled) {
+          sig.belled = true;
+          this.showToast(`叮噹！通過「${sig.name}」已鳴警鈴 ✓`, 2.2);
+          matched = true;
+        }
+      }
+    }
+    if (!matched) this.showToast("叮噹！（提醒路口人車）", 1.1);
+  }
+
+  showToast(msg, duration = 2.4) {
+    this.elToast.textContent = msg;
+    this.elToast.hidden = false;
+    this.toastTimer = duration;
+  }
+
+  issueSeriousWarning(reason) {
+    if (this.warningCooldown > 0) return;
+    this.seriousWarnings += 1;
+    this.warningCooldown = 3.5;
+    this.score = Math.max(0, this.score - 12);
+    this.camShake = Math.max(this.camShake, 7.0);
+    this.audio.playWarnBeep();
+    this.elComplaint.textContent = `🚨 嚴重警告（第 ${this.seriousWarnings} 次）：${reason}`;
+    this.elComplaint.hidden = false;
+    this.complaintTimer = 3.2;
+    this.elVignette.className = "danger-vignette is-danger";
+  }
+
+  triggerComplaint(msg, comfortDrop, shakePower = 1.0) {
+    this.comfort = Math.max(0, this.comfort - comfortDrop);
+    this.complaints += 1;
+    this.complaintCooldown = 2.4;
+    this.score = Math.max(0, this.score - Math.round(comfortDrop * 0.25));
+    this.camShake = Math.max(this.camShake, shakePower * 5.0);
+    this.elComplaint.textContent = msg;
+    this.elComplaint.hidden = false;
+    this.complaintTimer = 2.6;
+    this.audio.playWarnBeep();
+
+    if (this.comfort <= 0) {
+      // 先改為嚴重警告，不直接結束遊戲；適度恢復至 15% 提醒玩家平穩駕駛
+      this.comfort = 15;
+      this.issueSeriousWarning("車內乘客過度不適！請放緩加減速力道！");
+    }
+  }
+
+  triggerFired(reason) {
+    if (this.fired || this.endingPhase !== "none") return;
+    // 不瞬間定格！先鎖定操控、強制執行 EB 緊急煞停過程，停妥後再靜止 2 秒才緩緩浮現 YOU ARE FIRED.
+    this.endingPhase = "braking";
+    this.endingReason = reason;
+    this.endingSpeedKmh = Math.round(this.speed * 3.6);
+    this.endingPos = this.s;
+    this.endingTimer = 0;
+    this.handleVal = -125;
+    this.elSlider.value = "-125";
+    this.elNotch.textContent = "EB 緊急";
+    this.elAccelCmd.textContent = "EB";
+    this.camShake = 16.0;
+    this.audio.playFiredAlarm();
+    this.elComplaint.textContent = `⚠ 緊急制動介入：${reason}`;
+    this.elComplaint.hidden = false;
+    this.complaintTimer = 12.0;
+    this.elVignette.className = "danger-vignette is-danger";
+  }
+
+  openFiredModal() {
+    this.fired = true;
+    this.endingPhase = "shown";
+    document.getElementById("fired-reason").textContent = this.endingReason;
+    document.getElementById("fired-pos").textContent = `${this.endingPos.toFixed(1)} m`;
+    document.getElementById("fired-speed").textContent = `${this.endingSpeedKmh} km/h`;
+    document.getElementById("fired-comfort").textContent = `${Math.round(this.comfort)}%`;
+    document.getElementById("fired-complaints").textContent = `${this.complaints} 次`;
+    if (typeof this.dlgFired.showModal === "function") {
+      this.dlgFired.showModal();
+    }
+  }
+
+  resetRun() {
+    this.s = this.manifest ? this.manifest.route.start_s : 66.0;
+    this.speed = 0.0;
+    this.accel = 0.0;
+    this.prevAccel = 0.0;
+    this.jerk = 0.0;
+    this.handleVal = 0;
+    this.elSlider.value = "0";
+    this.comfort = 100.0;
+    this.complaints = 0;
+    this.complaintCooldown = 0;
+    this.seriousWarnings = 0;
+    this.warningCooldown = 0;
+    this.score = 100;
+    this.elapsed = 0.0;
+    this.started = false;
+    this.finishedC27 = false;
+    this.fired = false;
+    this.endingPhase = "none";
+    this.endingTimer = 0;
+    this.endingReason = "";
+    this.arrivalPending = false;
+    this.arrivalTimer = 0;
+    this.unlockedTreeHole = false;
+    this.overspeedCount = 0;
+    this.overspeedCooldown = 0;
+    this.severeOverspeedTimer = 0;
+    this.ebHighSpeedCount = 0;
+    this.camPitch = 0;
+    this.camShake = 0;
+    this.signals = createSignals();
+    this.elComplaint.hidden = true;
+    this.elStopPanel.hidden = true;
+    this.elVignette.className = "danger-vignette";
+    this.handleVal = -999; // 強制讓 setHandle(0) 重新更新所有快捷段位按鈕高亮為 N
+    this.setHandle(0, false);
+    this.showToast("已回到 C28 高雄高工站！平穩推推桿 W 發車吧", 2.8);
+  }
+
+  async bootstrap() {
+    try {
+      const resp = await fetch("./packs/manifest.json");
+      if (!resp.ok) throw new Error("找不到 ./packs/manifest.json");
+      this.manifest = await resp.json();
+      this.frames = this.manifest.frames;
+      this.uniforms.uZMax.value = this.manifest.z_max || 250.0;
+      this.s = this.manifest.route.start_s;
+
+      const sparsePack = this.manifest.packs.find((p) => p.sparse);
+      this.elBootStatus.textContent = `載入稀疏關鍵影格（${sparsePack.count} 張，${(sparsePack.color_bytes / 1048576).toFixed(1)} MB）…`;
+      this.elBootBar.style.inlineSize = "35%";
+      await this.loadPack(sparsePack, (pct) => {
+        this.elBootBar.style.inlineSize = `${Math.round(35 + pct * 60)}%`;
+      });
+
+      this.elBootBar.style.inlineSize = "100%";
+      this.elBoot.classList.add("is-hidden");
+      this.updateLoadPill();
+      this.showToast("已就緒！溫柔推桿加速避免甩傷乘客，注意左上專用號誌！", 3.6);
+
+      this.lastTick = performance.now();
+      requestAnimationFrame((t) => this.loop(t));
+      this.streamRemainingPacks();
+    } catch (err) {
+      this.elBootStatus.textContent = `載入失敗：${err.message}`;
+      console.error(err);
+    }
+  }
+
+  async loadPack(pack, onProgress) {
+    const [cResp, dResp] = await Promise.all([fetch(pack.color_url), fetch(pack.depth_url)]);
+    const [cBytes, dBytes] = await Promise.all([
+      cResp.arrayBuffer().then((b) => new Uint8Array(b)),
+      dResp.arrayBuffer().then((b) => new Uint8Array(b)),
+    ]);
+    const targets = this.frames.filter((f) => f.p === pack.id);
+    const [dw, dh] = this.manifest.depth_resolution;
+
+    for (let i = 0; i < targets.length; i++) {
+      const f = targets[i];
+      const bitmap = await createImageBitmap(new Blob([cBytes.subarray(f.co, f.co + f.cl)], { type: "image/webp" }), { imageOrientation: "flipY" });
+      const colorTex = new THREE.Texture(bitmap);
+      colorTex.colorSpace = THREE.SRGBColorSpace;
+      colorTex.minFilter = THREE.LinearFilter;
+      colorTex.magFilter = THREE.LinearFilter;
+      colorTex.generateMipmaps = false;
+      colorTex.flipY = false;
+      colorTex.needsUpdate = true;
+
+      const rawZ = await inflateZlib(dBytes.subarray(f.do, f.do + f.dl));
+      const rgbaZ = new Uint8Array(dw * dh * 4);
+      for (let y = 0; y < dh; y++) {
+        const srcRow = (dh - 1 - y) * dw * 2;
+        const dstRow = y * dw * 4;
+        for (let x = 0; x < dw; x++) {
+          rgbaZ[dstRow + x * 4] = rawZ[srcRow + x * 2];
+          rgbaZ[dstRow + x * 4 + 1] = rawZ[srcRow + x * 2 + 1];
+          rgbaZ[dstRow + x * 4 + 2] = 0;
+          rgbaZ[dstRow + x * 4 + 3] = 255;
+        }
+      }
+      const depthTex = new THREE.DataTexture(rgbaZ, dw, dh, THREE.RGBAFormat, THREE.UnsignedByteType);
+      depthTex.minFilter = THREE.NearestFilter;
+      depthTex.magFilter = THREE.NearestFilter;
+      depthTex.generateMipmaps = false;
+      depthTex.needsUpdate = true;
+      this.loadedFrames.set(f.idx, { colorTex, depthTex, meta: f });
+      if (onProgress && i % 8 === 0) onProgress(i / targets.length);
+    }
+    this.updateLoadPill();
+  }
+
+  async streamRemainingPacks() {
+    for (const p of this.manifest.packs.filter((x) => !x.sparse)) {
+      try { await this.loadPack(p); } catch (e) { console.warn(e); }
+    }
+  }
+
+  updateLoadPill() {
+    const n = this.loadedFrames.size;
+    const tot = this.manifest ? this.manifest.total_frames : n;
+    this.elLoadPill.textContent = n >= tot ? `影格就緒 ${n}/${tot}` : `串流中 ${n}/${tot}`;
+  }
+
+  currentSpeedLimit() {
+    for (const sig of this.signals) {
+      if (this.s >= sig.stopS - 14 && this.s <= sig.sEnd + 6) return sig.limit;
+    }
+    if (this.s < 120 || this.s > 725) return 25;
+    return 40;
+  }
+
+  updateSignals(dt) {
+    for (const sig of this.signals) {
+      const dist = sig.stopS - this.s;
+
+      // 莊敬路口：模擬真實大順路紅燈截斷／優先號誌感應觸動！
+      if (sig.name === "莊敬路口" && !sig.passed) {
+        if (!sig.callTriggered && dist <= 115 && dist > 0) {
+          sig.callTriggered = true;
+          sig.state = "confirm_flash";
+          sig.timer = 0;
+          this.showToast("莊敬路口已感應輕軌！三角閃爍準備轉綠，先滑行減速", 3.0);
+        }
+        if (sig.callTriggered) {
+          sig.timer += dt;
+          if (sig.state === "confirm_flash" && sig.timer >= 5.2) {
+            sig.state = "prepare_solid";
+          } else if (sig.state === "prepare_solid" && sig.timer >= 7.4) {
+            sig.state = "go_solid";
+            this.showToast("莊敬路口已轉「直線通行」✓", 2.0);
+          }
+        }
+      }
+
+      // 冒進紅燈改為「嚴重警告」，不直接結束遊戲
+      const isStopState = sig.state === "stop_bar" || sig.state === "confirm_flash" || sig.state === "prepare_solid";
+      if (!sig.passed && this.s > sig.stopS + 1.2) {
+        sig.passed = true;
+        if (isStopState && this.speed > 1.0 && !this.unlockedTreeHole) {
+          this.issueSeriousWarning(`冒進「${sig.name}」橫線停止號誌！請注意左上燈號！`);
+        }
+      }
+    }
+
+    // 找下一個尚未通過的路口更新駕駛台放大號誌燈箱
+    const nextSig = this.signals.find((x) => !x.passed) || this.signals[this.signals.length - 1];
+    const dist = Math.max(0, nextSig.stopS - this.s);
+    this.elSigName.textContent = nextSig.name;
+    this.elSigDist.textContent = nextSig.passed ? "已通過" : `距停止線 ${dist.toFixed(1)} m`;
+    this.elSigAspect.textContent = SIGNAL_TEXT[nextSig.state] || "直線通行";
+
+    this.elSigTri.classList.remove("is-blink");
+    this.elSigVer.classList.remove("is-blink");
+    this.elSigTri.setAttribute("fill", "none");
+    this.elSigTri.setAttribute("stroke", "#303840");
+    this.elSigHor.setAttribute("fill", "#2a3036");
+    this.elSigVer.setAttribute("fill", "#2a3036");
+    this.elSigBox.className = "signal-repeater";
+
+    if (nextSig.state === "stop_bar") {
+      this.elSigHor.setAttribute("fill", "#f8fafc");
+      this.elSigBox.classList.add("is-stop");
+    } else if (nextSig.state === "confirm_flash") {
+      this.elSigHor.setAttribute("fill", "#f8fafc");
+      this.elSigTri.setAttribute("fill", "#fde047");
+      this.elSigTri.setAttribute("stroke", "#fef08a");
+      this.elSigTri.classList.add("is-blink");
+      this.elSigBox.classList.add("is-warn");
+    } else if (nextSig.state === "prepare_solid") {
+      this.elSigHor.setAttribute("fill", "#f8fafc");
+      this.elSigTri.setAttribute("fill", "#f8fafc");
+      this.elSigTri.setAttribute("stroke", "#f8fafc");
+      this.elSigBox.classList.add("is-warn");
+    } else if (nextSig.state === "go_solid") {
+      this.elSigVer.setAttribute("fill", "#f8fafc");
+      this.elSigBox.classList.add("is-go");
+    } else if (nextSig.state === "go_flash") {
+      this.elSigVer.setAttribute("fill", "#fde047");
+      this.elSigVer.classList.add("is-blink");
+      this.elSigBox.classList.add("is-warn");
+    }
+  }
+
+  stepPhysics(dt) {
+    if (this.fired || this.endingPhase === "shown") return;
+
+    // 階段式事故終局：先真實急煞停妥 → 靜止沉澱 2.0 秒 → 再緩緩浮現 YOU ARE FIRED.
+    if (this.endingPhase === "braking" || this.endingPhase === "pause") {
+      if (this.endingPhase === "braking") {
+        this.accel = -2.50;
+        this.speed = Math.max(0.0, this.speed + this.accel * dt);
+        const endMax = this.manifest ? this.manifest.route.end_s : 823.0;
+        this.s = Math.min(endMax, this.s + this.speed * dt);
+        this.camPitch += (-this.accel * 5.0 - this.camPitch) * Math.min(1, dt * 8);
+        this.camShake = Math.max(this.speed > 0.2 ? 4.5 : 0, this.camShake - dt * 12);
+        this.audio.updateMotor(this.speed * 3.6);
+        this.elSpeed.textContent = String(Math.round(this.speed * 3.6));
+        if (this.speed <= 0.02) {
+          this.speed = 0;
+          this.accel = 0;
+          this.endingPhase = "pause";
+          this.endingTimer = 0;
+          this.endingPos = this.s;
+          this.audio.updateMotor(0);
+          this.elVignette.className = "danger-vignette is-fadeout";
+        }
+      } else {
+        this.camPitch += (0 - this.camPitch) * Math.min(1, dt * 4);
+        this.camShake = Math.max(0, this.camShake - dt * 16);
+        this.endingTimer += dt;
+        if (this.endingTimer >= 2.0) {
+          this.openFiredModal();
+        }
+      }
+      return;
+    }
+
+    // 正常到站停妥後也保留 1.4 秒緩衝，讓玩家先感受停穩與看見樹洞月台再緩緩浮現結算
+    if (this.arrivalPending) {
+      this.arrivalTimer += dt;
+      this.camPitch += (0 - this.camPitch) * Math.min(1, dt * 5);
+      if (this.arrivalTimer >= 1.4) {
+        this.arrivalPending = false;
+        this.openResultDialog(this.arrivalRemM);
+      }
+      return;
+    }
+
+    const kmhNow = this.speed * 3.6;
+    const limit = this.currentSpeedLimit();
+
+    // Citadis 305 真實目標加速度計算
+    let targetAccel = 0;
+    const h = this.handleVal;
+    if (h > 5) {
+      const pFrac = h / 100;
+      // 高速恆功率曲線略微衰減，貼近真實輕軌牽引力
+      const powerTaper = Math.max(0.45, 1.0 - (kmhNow / 80) * 0.55);
+      targetAccel = 1.30 * pFrac * powerTaper;
+      // 限速輔助：僅在手動開啟時自動收力維持限速；預設關閉可自由超速
+      if (this.limitAssist && kmhNow >= limit - 0.8) {
+        const diff = limit - kmhNow;
+        targetAccel = Math.max(-0.25, Math.min(targetAccel, diff * 0.45));
+      }
+    } else if (h <= -115) {
+      targetAccel = -2.50; // EB 緊急煞車（電磁軌煞＋撒砂）
+    } else if (h < -5) {
+      const bFrac = Math.min(1.0, Math.abs(h) / 100);
+      targetAccel = -1.20 * bFrac;
+    } else {
+      // N 惰行：輕軌滾動阻力極小
+      targetAccel = this.speed > 0.04 ? -0.055 - 0.0028 * this.speed * this.speed : 0;
+    }
+
+    // 急衝值限制與慣性爬升（讓車身真正有加減速慣性與頓挫）
+    const rawDa = targetAccel - this.accel;
+    const maxJerkApply = h <= -115 ? 7.5 : 3.2; // 刻意允許太猛的推拉造成明顯 Jerk
+    const stepA = Math.max(-maxJerkApply * dt, Math.min(maxJerkApply * dt, rawDa));
+    this.prevAccel = this.accel;
+    this.accel += stepA;
+    if (this.speed <= 0.01 && targetAccel <= 0) this.accel = 0;
+    this.jerk = (this.accel - this.prevAccel) / dt;
+
+    // 速度與里程更新（解除 50 km/h 軟鎖，實車 Citadis 305 設計極速 70 km/h = 19.44 m/s）
+    this.speed = Math.max(0.0, Math.min(19.44, this.speed + this.accel * dt));
+    const maxS = this.unlockedTreeHole ? this.manifest.route.end_s : this.manifest.route.c27_stop_s + 13.0;
+    this.s = Math.min(maxS, this.s + this.speed * dt);
+    if (this.s >= maxS && this.speed > 0) this.speed = 0;
+
+    if (this.started && !this.finishedC27) this.elapsed += dt;
+
+    const kmh = this.speed * 3.6;
+    this.audio.updateMotor(kmh);
+
+    // ---------- 乘客慣性、抱怨與危險判定（目前以嚴重警告為主，不中斷遊戲） ----------
+    this.complaintCooldown = Math.max(0, this.complaintCooldown - dt);
+    this.warningCooldown = Math.max(0, this.warningCooldown - dt);
+    const absA = Math.abs(this.accel);
+    const absJ = Math.abs(this.jerk);
+    const isEmergency = h <= -115 && this.speed > 2.2;
+
+    if (isEmergency && this.complaintCooldown <= 0) {
+      this.ebHighSpeedCount += 1;
+      if (this.ebHighSpeedCount >= 2 || kmh > 36) {
+        this.triggerComplaint("「啊——！！緊急煞車差點摔倒了！」", 18, 1.8);
+      } else {
+        this.triggerComplaint("「幹嘛突然急煞啦！！嚇死人！」", 14, 1.5);
+      }
+    } else if (this.speed > 1.2 && (absJ > 2.8 || absA > 1.22) && this.complaintCooldown <= 0) {
+      const msg = COMPLAINTS[this.complaints % COMPLAINTS.length];
+      this.triggerComplaint(msg, absJ > 3.2 ? 12 : 8, 1.0);
+    } else if (absA <= 1.0 && absJ <= 1.4) {
+      // 平穩駕駛穩定回復舒適度
+      this.comfort = Math.min(100, this.comfort + dt * 2.2);
+    }
+
+    // 畫面俯仰點頭 + 單節車廂 8 名乘客與 8 條拉環隨慣性同步搖晃（每位乘客微幅不同步更像真人）
+    const targetPitch = -this.accel * 6.5;
+    this.camPitch += (targetPitch - this.camPitch) * Math.min(1, dt * 7);
+    this.camShake = Math.max(0, this.camShake - dt * 20);
+    const baseAngle = -this.accel * 15 - this.jerk * 2.2;
+    const tSec = performance.now() / 1000;
+    for (let i = 0; i < this.elPaxList.length; i++) {
+      const g = this.elPaxList[i];
+      const px = g.dataset.x;
+      const mul = parseFloat(g.dataset.mul || "1");
+      const sway = this.speed > 0.3 ? Math.sin(tSec * 4.5 + i * 0.9) * Math.min(3.0, this.speed * 0.25) : 0;
+      const ang = Math.max(-34, Math.min(34, baseAngle * mul + sway));
+      g.setAttribute("transform", `rotate(${ang.toFixed(1)} ${px} 44)`);
+    }
+    const strapDx = Math.max(-7.5, Math.min(7.5, -this.accel * 3.8 - this.jerk * 0.6));
+    for (let i = 0; i < this.elStrapList.length; i++) {
+      const st = this.elStrapList[i];
+      const sx = parseFloat(st.dataset.x);
+      const wave = this.speed > 0.3 ? Math.sin(tSec * 5.2 + i * 0.7) * 0.9 : 0;
+      st.setAttribute("d", `M${sx},12 L${(sx + strapDx + wave).toFixed(1)},21`);
+    }
+
+    // 紅黃框警示
+    if (this.comfort < 35 || isEmergency || absA > 1.15) this.elVignette.className = "danger-vignette is-danger";
+    else if (this.comfort < 68 || absA > 1.0) this.elVignette.className = "danger-vignette is-warn";
+    else this.elVignette.className = "danger-vignette";
+
+    // 超速警示與重大超速事故判定
+    this.overspeedCooldown = Math.max(0, this.overspeedCooldown - dt);
+    if (kmh > limit + 3.0 && this.overspeedCooldown <= 0) {
+      this.overspeedCount++;
+      this.score = Math.max(0, this.score - 5);
+      this.overspeedCooldown = 3.0;
+      this.showToast(`超速警告！此區段限速 ${limit} km/h`, 2.0);
+    }
+    if (kmh > limit + 15.0) {
+      this.severeOverspeedTimer += dt;
+      if (this.severeOverspeedTimer >= 4.0) {
+        this.severeOverspeedTimer = 0;
+        this.issueSeriousWarning(`嚴重超速（限速 ${limit} km/h，實際 ${Math.round(kmh)} km/h）！請減速！`);
+      }
+    } else {
+      this.severeOverspeedTimer = Math.max(0, this.severeOverspeedTimer - dt * 2);
+    }
+
+    // 過走闖入鼎山街口改為嚴重警告並讓玩家仍能減速看樹洞，不中斷遊戲
+    const c27Stop = this.manifest.route.c27_stop_s;
+    const remM = c27Stop - this.s;
+    if (!this.unlockedTreeHole && !this.finishedC27 && remM < -10.0) {
+      this.issueSeriousWarning(`超出 C27 停止線 ${Math.abs(remM).toFixed(1)} m，請盡快煞停！`);
+    }
+
+    // 正常停妥 C27 判定（±10m 內速度歸零 → 先開門提示與停頓 1.4 秒再緩緩出現結算）
+    if (!this.finishedC27 && !this.arrivalPending && this.started && this.speed < 0.06 && Math.abs(remM) <= 10.0 && this.s > 730.0) {
+      this.finishedC27 = true;
+      this.arrivalPending = true;
+      this.arrivalTimer = 0;
+      this.arrivalRemM = remM;
+      this.audio.playArrivalChime();
+      this.showToast("✓ C27 灣仔內站停妥，車門開啟中…", 2.0);
+    }
+
+    // 路口更新
+    this.updateSignals(dt);
+
+    // 更新儀表 UI
+    this.elSpeed.textContent = String(Math.round(kmh));
+    this.elLimit.textContent = `限速 ${limit}`;
+    const gaugeMax = 70;
+    this.elSpeedSafe.style.inlineSize = `${(limit / gaugeMax) * 100}%`;
+    this.elSpeedTick.style.insetInlineStart = `${(limit / gaugeMax) * 100}%`;
+    this.elSpeedFill.style.inlineSize = `${Math.min(100, (kmh / gaugeMax) * 100)}%`;
+    this.elSpeedFill.style.background = kmh > limit + 1.5 ? "#e5484d" : "#34d06f";
+    this.elScore.textContent = `評分 ${this.score}`;
+
+    this.elComfortPct.textContent = `${Math.round(this.comfort)}%`;
+    this.elComfortBar.style.inlineSize = `${this.comfort}%`;
+    this.elComfortBar.style.background = this.comfort < 35 ? "#e5484d" : this.comfort < 68 ? "#f4b429" : "#34d06f";
+    this.elComfortBox.className = "cabin-comfort-card" + (this.comfort < 35 ? " is-danger" : this.comfort < 68 ? " is-warn" : "");
+    this.elGForce.textContent = `${this.accel >= 0 ? "+" : ""}${this.accel.toFixed(2)} m/s²`;
+
+    this.elDist.textContent = this.unlockedTreeHole
+      ? `樹洞段 ${(this.manifest.route.end_s - this.s).toFixed(1)} m`
+      : remM >= 0 ? `距 C27 ${remM.toFixed(1)} m` : `過線 ${Math.abs(remM).toFixed(1)} m`;
+
+    // 進站倒數尺 + 即時預估煞停點 + 俯視 CCTV
+    if (!this.unlockedTreeHole && remM <= 65 && remM >= -10.5) {
+      this.elStopPanel.hidden = false;
+      this.elStopDist.textContent = `${remM >= 0 ? "" : "+"}${Math.abs(remM).toFixed(1)} m`;
+      const pct = Math.max(0, Math.min(100, ((35 - remM) / 45) * 100));
+      this.elRulerMarker.style.insetInlineStart = `${pct}%`;
+      this.elCctvTrain.style.insetInlineStart = `${pct}%`;
+
+      if (this.speed > 0.3) {
+        const effDecel = this.accel < -0.15 ? Math.abs(this.accel) : 1.0; // 若尚未煞車，預設以常用 1.0 m/s² 估算
+        const stopDist = (this.speed * this.speed) / (2 * effDecel);
+        const predRem = remM - stopDist;
+        const predPct = Math.max(0, Math.min(100, ((35 - predRem) / 45) * 100));
+        this.elRulerPred.style.display = "block";
+        this.elRulerPred.style.insetInlineStart = `${predPct}%`;
+        this.elPredCaption.textContent = `預估停點：${predRem >= 0 ? "線前 " : "過頭 "}${Math.abs(predRem).toFixed(1)} m`;
+      } else {
+        this.elRulerPred.style.display = "none";
+        this.elPredCaption.textContent = Math.abs(remM) <= 0.5 ? "✓ 完美進入 S 級範圍！" : `誤差 ${Math.abs(remM * 100).toFixed(0)} cm`;
+      }
+    } else {
+      this.elStopPanel.hidden = true;
+    }
+
+    const [a] = this.findBracketingLoadedFrames(this.s);
+    if (a && a.meta.zone) this.elZone.textContent = ZONE_LABELS[a.meta.zone] || a.meta.zone;
+  }
+
+  openResultDialog(remM) {
+    const errCm = Math.abs(remM * 100);
+    let grade = "C";
+    let bonus = 0;
+    if (errCm <= 50 && this.comfort >= 85) { grade = "S"; bonus = 20; }
+    else if (errCm <= 150) { grade = "A"; bonus = 10; }
+    else if (errCm <= 400) { grade = "B"; bonus = 0; }
+    else { grade = "C"; bonus = -10; }
+
+    const bellsOk = this.signals.filter((x) => x.belled).length;
+    const totalScore = Math.max(0, Math.min(100, this.score + bonus + bellsOk * 2 - 8));
+    const mm = String(Math.floor(this.elapsed / 60)).padStart(2, "0");
+    const ss = String(Math.floor(this.elapsed % 60)).padStart(2, "0");
+
+    document.getElementById("res-grade").textContent = grade;
+    document.getElementById("res-error").textContent = `${errCm.toFixed(1)} cm（${remM >= 0 ? "線前" : "過頭"}）`;
+    document.getElementById("res-time").textContent = `${mm}:${ss}`;
+    document.getElementById("res-comfort").textContent = `${Math.round(this.comfort)}%`;
+    document.getElementById("res-bells").textContent = `${bellsOk} / ${this.signals.length}`;
+    document.getElementById("res-overspeed").textContent = `${this.overspeedCount} 次（嚴重警告 ${this.seriousWarnings} 次）`;
+    document.getElementById("res-score").textContent = `${totalScore} 分`;
+    if (typeof this.dlgResult.showModal === "function") this.dlgResult.showModal();
+  }
+
+  findBracketingLoadedFrames(targetS) {
+    let bestLow = null, bestHigh = null;
+    for (const entry of this.loadedFrames.values()) {
+      const fs = entry.meta.s;
+      if (fs <= targetS && (!bestLow || fs > bestLow.meta.s)) bestLow = entry;
+      if (fs >= targetS && (!bestHigh || fs < bestHigh.meta.s)) bestHigh = entry;
+    }
+    if (!bestLow) return [bestHigh, null];
+    if (!bestHigh || bestLow.meta.idx === bestHigh.meta.idx) return [bestLow, null];
+    return [bestLow, bestHigh];
+  }
+
+  renderLeaves(dt) {
+    const ctx = this.fxCtx, w = this.fxCanvas.width, h = this.fxCanvas.height;
+    ctx.clearRect(0, 0, w, h);
+    const speedBoost = 1 + (this.speed / 12) * 1.6;
+    for (const lf of this.leaves) {
+      lf.x += lf.vx * dt * speedBoost;
+      lf.y += lf.vy * dt * speedBoost;
+      lf.rot += lf.vrot * dt;
+      if (lf.x > 1.05 || lf.y > 1.05) { lf.x = -0.05 + Math.random() * 0.6; lf.y = -0.04; }
+      ctx.save();
+      ctx.translate(lf.x * w, lf.y * h);
+      ctx.rotate(lf.rot);
+      ctx.fillStyle = lf.col;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, lf.size * 1.35, lf.size * 0.62, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  loop(now) {
+    const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTick) / 1000));
+    this.lastTick = now;
+
+    if (this.toastTimer > 0) {
+      this.toastTimer -= dt;
+      if (this.toastTimer <= 0) this.elToast.hidden = true;
+    }
+    if (this.complaintTimer > 0) {
+      this.complaintTimer -= dt;
+      if (this.complaintTimer <= 0) this.elComplaint.hidden = true;
+    }
+
+    this.stepPhysics(dt);
+
+    // 慣性點頭位移與震動效果
+    const sx = (Math.random() - 0.5) * this.camShake;
+    const sy = this.camPitch + (Math.random() - 0.5) * this.camShake;
+    this.viewRig.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0)`;
+
+    const [entryA, entryB] = this.findBracketingLoadedFrames(this.s);
+    if (entryA) {
+      this.uniforms.uColorA.value = entryA.colorTex;
+      this.uniforms.uDepthA.value = entryA.depthTex;
+      this.uniforms.uFovA.value = entryA.meta.fov;
+      if (entryB) {
+        const ds = Math.max(0.001, entryB.meta.s - entryA.meta.s);
+        this.uniforms.uColorB.value = entryB.colorTex;
+        this.uniforms.uDepthB.value = entryB.depthTex;
+        this.uniforms.uFovB.value = entryB.meta.fov;
+        this.uniforms.uDeltaS.value = ds;
+        this.uniforms.uBlend.value = Math.max(0, Math.min(1, (this.s - entryA.meta.s) / ds));
+        this.uniforms.uHasTwo.value = 1.0;
+      } else {
+        this.uniforms.uHasTwo.value = 0.0;
+      }
+    }
+
+    this.uniforms.uTime.value = now / 1000;
+    this.renderer.render(this.scene, this.camera);
+    this.renderLeaves(dt);
+    requestAnimationFrame((t) => this.loop(t));
+  }
+}
+
+new LrtSimulatorV2();

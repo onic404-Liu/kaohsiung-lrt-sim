@@ -375,16 +375,15 @@ class LrtSimulatorV2 {
     this.elCwTitle = document.getElementById("cw-title");
     this.elCwSub = document.getElementById("cw-sub");
 
-    this.elHazardLayer = document.getElementById("hazard-layer");
-    this.elHazardCar = document.getElementById("hazard-car");
     this.hazard = {
       active: false,
       triggered: false,
       resolved: false,
-      crossingS: 332.0, // 灣中街口：必定觸發一次逼真「計程車闖入軌道」緊急煞車考驗！
-      carX: 1.0,        // 從右側 (+1.0) 衝進軌道中心 (0.0) 再往左側 (-1.1) 逃離
-      state: "idle",    // idle | rushing | stopped_on_track | escaping
-      waitTimer: 0,
+      crossingS: 332.0, // 灣中街口：真實 3D 黃色計程車自右側車道連續橫越軌道往左側開走（絕不在鐵軌上傻停！）
+      offsetR: 13.5,    // 相對主軌道右側偏移量 (公尺)：+13.5m -> 0m -> -16.5m
+      lateralSpeed: 5.4, // 約 19.4 km/h 搶快橫越車速
+      wheelAngle: 0,
+      worldPos: [0, 0, 0],
     };
 
     this.elComfortBox = document.getElementById("comfort-widget");
@@ -420,11 +419,110 @@ class LrtSimulatorV2 {
     this.bootstrap();
   }
 
+  build3dTaxi() {
+    // 使用 Three.js 建立真實立體亮黃色計程車（座標系：+X 前進車頭, +Z 向上, Y 橫向，貼齊 Blender Z-up 空間！）
+    const car = new THREE.Group();
+    const matYellow = new THREE.MeshStandardMaterial({ color: 0xf6c51c, roughness: 0.34, metalness: 0.18 });
+    const matGlass = new THREE.MeshStandardMaterial({ color: 0x1d2b36, roughness: 0.14, metalness: 0.65 });
+    const matDark = new THREE.MeshStandardMaterial({ color: 0x20252b, roughness: 0.85, metalness: 0.1 });
+    const matWheel = new THREE.MeshStandardMaterial({ color: 0x16191d, roughness: 0.92 });
+    const matRim = new THREE.MeshStandardMaterial({ color: 0xaab4bc, roughness: 0.35, metalness: 0.8 });
+    const matHead = new THREE.MeshBasicMaterial({ color: 0xfff8c4 });
+    const matTail = new THREE.MeshBasicMaterial({ color: 0xff3b30 });
+    const matRoofSign = new THREE.MeshBasicMaterial({ color: 0xfff3b0 });
+
+    // 貼地柔和陰影
+    const shadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(5.1, 2.35),
+      new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.38, depthWrite: false })
+    );
+    shadow.position.set(0, 0, 0.05);
+    car.add(shadow);
+
+    // 車身下層（長 4.5m × 寬 1.82m × 高 0.68m）
+    const body = new THREE.Mesh(new THREE.BoxGeometry(4.5, 1.82, 0.68), matYellow);
+    body.position.set(0, 0, 0.66);
+    car.add(body);
+
+    // 前後保桿與側裙
+    const bumper = new THREE.Mesh(new THREE.BoxGeometry(4.66, 1.86, 0.24), matDark);
+    bumper.position.set(0, 0, 0.42);
+    car.add(bumper);
+
+    // 車廂上層（座艙）
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(2.35, 1.62, 0.56), matYellow);
+    cabin.position.set(-0.22, 0, 1.24);
+    car.add(cabin);
+
+    // 前後擋風玻璃與側窗（立體微突出）
+    const windFront = new THREE.Mesh(new THREE.BoxGeometry(0.45, 1.50, 0.50), matGlass);
+    windFront.position.set(0.92, 0, 1.18);
+    windFront.rotation.y = 0.42;
+    car.add(windFront);
+
+    const windRear = new THREE.Mesh(new THREE.BoxGeometry(0.38, 1.48, 0.48), matGlass);
+    windRear.position.set(-1.30, 0, 1.18);
+    windRear.rotation.y = -0.36;
+    car.add(windRear);
+
+    const sideWin = new THREE.Mesh(new THREE.BoxGeometry(1.96, 1.66, 0.38), matGlass);
+    sideWin.position.set(-0.22, 0, 1.22);
+    car.add(sideWin);
+
+    // 車頂亮黃色 TAXI 燈殼
+    const signBase = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.68, 0.14), matDark);
+    signBase.position.set(-0.18, 0, 1.58);
+    car.add(signBase);
+    const signGlow = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.60, 0.12), matRoofSign);
+    signGlow.position.set(-0.18, 0, 1.64);
+    car.add(signGlow);
+
+    // 雙頭燈（+X 車頭方向）與雙尾燈（-X 車尾方向）
+    [-0.62, 0.62].forEach((yy) => {
+      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.36, 0.16), matHead);
+      hl.position.set(2.26, yy, 0.72);
+      car.add(hl);
+      const tl = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.36, 0.16), matTail);
+      tl.position.set(-2.26, yy, 0.74);
+      car.add(tl);
+    });
+
+    // 4 顆可旋轉 3D 車輪＋輪框
+    this.taxiWheels = [];
+    const wheelGeo = new THREE.CylinderGeometry(0.33, 0.33, 0.24, 16);
+    const rimGeo = new THREE.CylinderGeometry(0.18, 0.18, 0.26, 8);
+    [[1.38, 0.90], [1.38, -0.90], [-1.36, 0.90], [-1.36, -0.90]].forEach(([wx, wy]) => {
+      const wg = new THREE.Group();
+      wg.position.set(wx, wy, 0.33);
+      // Cylinder 預設沿 Y 軸，剛好垂直於車身左右側面！
+      const tire = new THREE.Mesh(wheelGeo, matWheel);
+      const rim = new THREE.Mesh(rimGeo, matRim);
+      wg.add(tire, rim);
+      car.add(wg);
+      this.taxiWheels.push(wg);
+    });
+
+    car.visible = false;
+    return car;
+  }
+
   initThree() {
-    this.renderer = new THREE.WebGLRenderer({ canvas: this.glCanvas, antialias: false, powerPreference: "high-performance" });
+    this.renderer = new THREE.WebGLRenderer({ canvas: this.glCanvas, antialias: true, powerPreference: "high-performance" });
+    this.renderer.autoClear = false;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.scene = new THREE.Scene();
     this.camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+
+    // 獨立 3D 疊加場景（與 Blender 攝影機共用 100% 相同 Z-up 世界座標，用來渲染立體動態闖入車輛！）
+    this.overlayScene = new THREE.Scene();
+    this.overlayCamera = new THREE.PerspectiveCamera(36, 16 / 9, 0.3, 400);
+    const sun = new THREE.DirectionalLight(0xfff4df, 2.3);
+    sun.position.set(-40, -35, 65);
+    this.overlayScene.add(sun);
+    const hemi = new THREE.HemisphereLight(0xd9ecff, 0x4b5b49, 1.15);
+    this.overlayScene.add(hemi);
+    this.taxiMesh = this.build3dTaxi();
+    this.overlayScene.add(this.taxiMesh);
 
     const blankColor = new THREE.DataTexture(new Uint8Array([32, 64, 96, 0]), 1, 1, THREE.RGBAFormat);
     blankColor.needsUpdate = true;
@@ -760,8 +858,8 @@ class LrtSimulatorV2 {
     this.camPitch = 0;
     this.camShake = 0;
     this.signals = createSignals();
-    this.hazard = { active: false, triggered: false, resolved: false, crossingS: 332.0, carX: 1.0, state: "idle", waitTimer: 0 };
-    this.elHazardLayer.hidden = true;
+    this.hazard = { active: false, triggered: false, resolved: false, crossingS: 332.0, offsetR: 13.5, lateralSpeed: 5.4, wheelAngle: 0, worldPos: [0, 0, 0] };
+    if (this.taxiMesh) this.taxiMesh.visible = false;
     this.elCenterWarn.hidden = true;
     this.elComplaint.hidden = true;
     this.elStopPanel.hidden = true;
@@ -1002,8 +1100,8 @@ class LrtSimulatorV2 {
       const bFrac = Math.min(1.0, Math.abs(h) / 100);
       targetAccel = -1.20 * bFrac;
     } else {
-      // N 惰行：輕軌滾動阻力極小
-      targetAccel = this.speed > 0.04 ? -0.055 - 0.0028 * this.speed * this.speed : 0;
+      // N 惰行：真實鋼輪／鋼軌極低滾動阻力（40 km/h 下約 -0.07 m/s²，每 4 秒掉約 1 km/h！）
+      targetAccel = this.speed > 0.04 ? -0.015 - 0.00045 * this.speed * this.speed : 0;
     }
 
     // 急衝值限制與慣性爬升（讓車身真正有加減速慣性與頓挫）
@@ -1057,59 +1155,52 @@ class LrtSimulatorV2 {
       this.comfort = Math.min(100, this.comfort + dt * 2.2);
     }
 
-    // ---------- 突發意外狀況：計程車闖入灣中街口軌道（考驗急煞與警鈴反應！） ----------
+    // ---------- 突發意外狀況：真實 3D 黃色計程車自右側車道連續橫越灣中街口（絕不在鐵軌上傻停！） ----------
     const hz = this.hazard;
-    if (!hz.triggered && this.s >= hz.crossingS - 66 && this.s < hz.crossingS - 12) {
+    if (!hz.triggered && this.s >= hz.crossingS - 72 && this.s < hz.crossingS - 18) {
       hz.triggered = true;
       hz.active = true;
-      hz.state = "rushing";
-      hz.carX = 1.05;
-      hz.waitTimer = 0;
-      this.elHazardLayer.hidden = false;
+      hz.offsetR = 13.5; // 從右側車道加速開進來
+      hz.wheelAngle = 0;
       this.audio.playWarnBeep();
-      this.camShake = Math.max(this.camShake, 5.0);
+      this.camShake = Math.max(this.camShake, 4.5);
     }
 
     if (hz.active) {
       const distToCar = hz.crossingS - this.s;
-      if (hz.state === "rushing") {
-        hz.carX = Math.max(0.0, hz.carX - dt * 0.85);
-        if (hz.carX <= 0.0) hz.state = "stopped_on_track";
-      } else if (hz.state === "stopped_on_track") {
-        hz.waitTimer += dt;
-        // 玩家緊急煞停成功（車速 < 5 km/h）或停妥在安全距離內且鳴警鈴 → 車輛嚇跑！
-        if (this.speed < 1.3 || hz.waitTimer > 4.2) {
-          hz.state = "escaping";
-          if (!hz.resolved && distToCar > 3.5) {
-            hz.resolved = true;
-            this.score = Math.min(100, this.score + 10);
-            this.showToast("✓ 漂亮防禦駕駛！成功煞停化解車輛闖入危機！", 3.4);
-          }
-        }
-      } else if (hz.state === "escaping") {
-        hz.carX -= dt * 1.15;
-        if (hz.carX < -1.35 || distToCar < -6) {
-          hz.active = false;
-          this.elHazardLayer.hidden = true;
-        }
+      // 連續橫越（絕不停在鐵軌中間！若列車減速則維持穩定橫穿車速駛離到左側車道）
+      hz.offsetR -= hz.lateralSpeed * dt;
+      hz.wheelAngle += (hz.lateralSpeed / 0.33) * dt;
+
+      const tb = this.getTrackBasisAtS(hz.crossingS);
+      if (tb && this.taxiMesh) {
+        const wx = tb.x + tb.rx * hz.offsetR;
+        const wy = tb.y + tb.ry * hz.offsetR;
+        hz.worldPos = [wx, wy, 0.0];
+        this.taxiMesh.position.set(wx, wy, 0.02);
+        // 車頭朝向 (-rx, -ry) 從右側開向左側
+        const heading = Math.atan2(-tb.ry, -tb.rx);
+        this.taxiMesh.rotation.set(0, 0, heading);
+        this.taxiMesh.visible = true;
+        for (const wg of this.taxiWheels) wg.rotation.y = hz.wheelAngle;
       }
 
-      if (hz.active) {
-        // 依距離透視縮放橫越軌道（愈近愈大！）
-        const dClamp = Math.max(5.5, distToCar);
-        const sc = Math.max(0.32, Math.min(2.15, 22.0 / dClamp));
-        const tx = hz.carX * 420 * sc * 0.65;
-        const ty = (sc - 0.5) * 42;
-        this.elHazardCar.style.transform = `translate(calc(-50% + ${tx.toFixed(1)}px), calc(-50% + ${ty.toFixed(1)}px)) scale(${sc.toFixed(3)})`;
+      // 擦撞判定：僅當計程車車體橫跨主軌道（|offsetR| <= 2.6m）且車頭進入危險距離時才判定撞上
+      if (!hz.resolved && distToCar <= 5.2 && distToCar >= -1.8 && Math.abs(hz.offsetR) <= 2.6 && this.speed > 2.0) {
+        hz.resolved = true;
+        this.triggerFired("未及時煞停撞上橫越灣中街口之計程車，發生重大行車事故！");
+        return;
+      }
 
-        // 若來不及煞停直接撞上（車頭進入 5.5m 且仍在高速行駛）
-        if (!hz.resolved && distToCar <= 5.5 && distToCar >= -2.0 && Math.abs(hz.carX) < 0.38 && this.speed > 2.2) {
+      // 已安全駛離左側車道或被列車驚險讓過
+      if (hz.offsetR < -16.5 || distToCar < -5.5) {
+        if (!hz.resolved) {
           hz.resolved = true;
-          this.elHazardLayer.hidden = true;
-          hz.active = false;
-          this.triggerFired("未及時煞停撞上闖入灣中街口之車輛，發生重大行車事故！");
-          return;
+          this.score = Math.min(100, this.score + 10);
+          this.showToast("✓ 漂亮防禦駕駛！計程車已從車頭前驚險通過！", 3.4);
         }
+        hz.active = false;
+        if (this.taxiMesh) this.taxiMesh.visible = false;
       }
     }
 
@@ -1117,12 +1208,12 @@ class LrtSimulatorV2 {
     const nextSigForWarn = this.signals.find((x) => !x.passed);
     const sigDistWarn = nextSigForWarn ? nextSigForWarn.stopS - this.s : 999;
     const isNextStop = nextSigForWarn && (nextSigForWarn.state === "stop_bar" || nextSigForWarn.state === "confirm_flash" || nextSigForWarn.state === "prepare_solid");
-    if (hz.active && hz.state !== "escaping") {
+    if (hz.active && hz.offsetR > -3.5) {
       this.elCenterWarn.hidden = false;
       this.elCenterWarn.className = "center-warning";
       this.elCwIcon.textContent = "🚨";
-      this.elCwTitle.textContent = "車輛闖入軌道！立即急煞！";
-      this.elCwSub.textContent = `距障礙 ${Math.max(0, hz.crossingS - this.s).toFixed(1)} m · 按 E 或 EB`;
+      this.elCwTitle.textContent = "車輛自右側橫越闖入！減速急煞！";
+      this.elCwSub.textContent = `距路口 ${Math.max(0, hz.crossingS - this.s).toFixed(1)} m · 按 E 或 EB`;
     } else if (this.direction === -1 && this.speed > 0.05) {
       this.elCenterWarn.hidden = false;
       this.elCenterWarn.className = "center-warning is-amber";
@@ -1358,6 +1449,27 @@ class LrtSimulatorV2 {
     const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     const blinkOn = Math.floor(nowSec * 3.6) % 2 === 0;
 
+    // 若 3D 黃色計程車正在橫越，在車頂上方精準投影一個簡潔紅色警示三角標記（不遮擋 3D 車體）
+    if (this.hazard.active && this.hazard.offsetR > -3.5) {
+      const wp = this.hazard.worldPos;
+      const pTopCar = this.projectWorldToCanvas(wp[0], wp[1], 2.25, camFrame);
+      if (pTopCar) {
+        ctx.save();
+        const r = Math.max(10, 14 * dpr);
+        ctx.fillStyle = blinkOn ? "#ff3b30" : "#facc15";
+        ctx.strokeStyle = "#fff";
+        ctx.lineWidth = 2 * dpr;
+        ctx.beginPath();
+        ctx.moveTo(pTopCar.x, pTopCar.y - r);
+        ctx.lineTo(pTopCar.x - r * 0.9, pTopCar.y + r * 0.65);
+        ctx.lineTo(pTopCar.x + r * 0.9, pTopCar.y + r * 0.65);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
     // 繪製前方最近尚未通過的路口：1) 實景號誌鎖定方框＋即時燈號  2) 軌道停止線透視標線＋距離公尺
     const targets = this.signals.filter((sg) => sg.stopS >= this.s - 1.5 && sg.stopS - this.s <= 130);
     for (const sig of targets.slice(0, 1)) {
@@ -1520,8 +1632,9 @@ class LrtSimulatorV2 {
     }
 
     this.uniforms.uTime.value = now / 1000;
+    this.renderer.clear();
     this.renderer.render(this.scene, this.camera);
-    // 計算插值攝影機姿態供 3D AR 號誌方框與停止線精準對齊
+    // 計算插值攝影機姿態供 3D AR 號誌方框、停止線與 3D 立體計程車 100% 精準對齊
     let camFrame = null;
     if (entryA) {
       if (entryB) {
@@ -1537,6 +1650,27 @@ class LrtSimulatorV2 {
       } else {
         camFrame = entryA.meta;
       }
+    }
+    // 同步 Three.js 3D 疊加攝影機（與 Blender 16:9 cover 視角完全對齊）
+    if (camFrame && this.taxiMesh && this.taxiMesh.visible) {
+      const viewAspect = this.uniforms.uAspect.value;
+      const srcAspect = 16 / 9;
+      const tanHalfSrcX = Math.tan((camFrame.fov * Math.PI) / 360);
+      const tanHalfSrcY = tanHalfSrcX / srcAspect;
+      // cover 模式垂直 FOV 推導：視窗較窄時垂直 FOV 維持與 16:9 相同；視窗較寬時依比例裁切垂直 FOV
+      const effTanY = viewAspect > srcAspect ? tanHalfSrcY * (srcAspect / viewAspect) : tanHalfSrcY;
+      this.overlayCamera.fov = (Math.atan(effTanY) * 2 * 180) / Math.PI;
+      this.overlayCamera.aspect = viewAspect;
+      this.overlayCamera.position.set(camFrame.pos[0], camFrame.pos[1], camFrame.pos[2]);
+      this.overlayCamera.up.set(camFrame.up[0], camFrame.up[1], camFrame.up[2]);
+      this.overlayCamera.lookAt(
+        camFrame.pos[0] + camFrame.fwd[0] * 10,
+        camFrame.pos[1] + camFrame.fwd[1] * 10,
+        camFrame.pos[2] + camFrame.fwd[2] * 10
+      );
+      this.overlayCamera.updateProjectionMatrix();
+      this.renderer.clearDepth();
+      this.renderer.render(this.overlayScene, this.overlayCamera);
     }
     this.renderLeaves(dt, camFrame, now / 1000);
     requestAnimationFrame((t) => this.loop(t));

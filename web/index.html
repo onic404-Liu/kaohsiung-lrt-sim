@@ -80,32 +80,6 @@
       </div>
     </div>
 
-    <!-- 突發意外狀況：闖入軌道車輛（依與路口距離縮放位置，逼真迎面橫越！） -->
-    <div id="hazard-layer" class="hazard-layer" aria-hidden="true" hidden>
-      <div id="hazard-car" class="hazard-car">
-        <svg viewBox="0 0 180 86" class="hazard-car-svg">
-          <!-- 地面陰影 -->
-          <ellipse cx="90" cy="78" rx="76" ry="7" fill="rgba(0,0,0,0.45)"/>
-          <!-- 亮黃色計程車車身（在台灣街頭辨識度極高） -->
-          <path d="M16,58 L24,42 L56,18 L120,18 L146,42 L166,46 Q172,49 172,58 L172,67 L14,67 Z" fill="#f7c625" stroke="#222" stroke-width="2.5" stroke-linejoin="round"/>
-          <!-- 車頂 TAXI 燈殼（無真實車牌與文字） -->
-          <rect x="78" y="9" width="26" height="9" rx="3" fill="#fff7cc" stroke="#222" stroke-width="2"/>
-          <!-- 車窗 -->
-          <path d="M58,23 L84,23 L84,41 L34,41 Z" fill="#2b3d4a" stroke="#1d2830" stroke-width="1.5"/>
-          <path d="M90,23 L118,23 L138,41 L90,41 Z" fill="#2b3d4a" stroke="#1d2830" stroke-width="1.5"/>
-          <!-- 頭燈與急煞警示雙閃燈 -->
-          <rect x="160" y="49" width="11" height="8" rx="2" fill="#fff7b0"/>
-          <rect x="14" y="48" width="9" height="9" rx="2" fill="#ff3b30"/>
-          <!-- 車輪 -->
-          <circle cx="48" cy="67" r="12" fill="#1e2226" stroke="#111" stroke-width="2"/>
-          <circle cx="48" cy="67" r="5" fill="#9aa4ab"/>
-          <circle cx="132" cy="67" r="12" fill="#1e2226" stroke="#111" stroke-width="2"/>
-          <circle cx="132" cy="67" r="5" fill="#9aa4ab"/>
-        </svg>
-        <div class="hazard-alert-tag">⚠ 車輛闖入！</div>
-      </div>
-    </div>
-
     <!-- 進站倒數停車距離尺 + 即時預估煞停點 + 俯視車身對位 CCTV -->
     <section id="stop-panel" class="stop-panel" aria-label="進站對位與預估煞停距離" hidden>
       <div class="stop-ruler-head">

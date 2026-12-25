@@ -589,6 +589,27 @@ html, body {
   cursor: pointer;
 }
 
+.eb-quick-btn {
+  display: none;
+  min-block-size: max(var(--target-size), 34px);
+  min-inline-size: 46px;
+  padding: 0.2rem 0.48rem;
+  border-radius: 9px;
+  border: 1.5px solid #ff9c9f;
+  background: rgba(205, 42, 48, 0.92);
+  color: #fff;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 900;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.attrib-short { display: none; }
+
+@media (pointer: coarse) {
+  .kbd-hint { display: none; }
+}
+
 .attrib-bar {
   display: flex;
   flex-wrap: wrap;
@@ -764,32 +785,173 @@ dialog[open]::backdrop {
 }
 .fired-stats > div { background: rgba(255, 90, 95, 0.12); text-align: left; }
 
-/* 手機直式／短預覽視窗適配 */
+/* 手機直式窄螢幕最佳化：釋放 65%+ 軌道視野（時速與 8 人車廂並排、精簡為 3 緊湊列） */
 @container stage (inline-size < 680px) {
+  .top-dock { gap: 0.28rem; padding-block-start: max(0.35rem, env(safe-area-inset-top, 0px)); }
+  .hud-top { gap: 0.28rem; }
+  .station-pill { padding: 0.22rem 0.5rem; }
+  .station-text span { display: none; }
+  .top-actions { gap: 0.26rem; }
+  .load-pill { font-size: 0.64rem; padding: 0.18rem 0.44rem; }
+  .chip-btn { min-block-size: 32px; min-inline-size: 32px; padding: 0.2rem 0.48rem; font-size: 0.7rem; }
+
   .status-strip { flex-wrap: wrap; }
-  .signal-repeater { padding: 0.28rem 0.48rem; }
-  .sig-svg { inline-size: 26px; block-size: 38px; }
+  .signal-repeater { padding: 0.22rem 0.42rem; gap: 0.35rem; }
+  .sig-svg { inline-size: 24px; block-size: 34px; }
+  .sig-meta strong { font-size: 0.72rem; }
+  .sig-dist { font-size: 0.62rem; }
   .toast-stack { order: 3; flex-basis: 100%; }
 
   .stop-panel {
     inset-block-end: auto;
-    inset-block-start: 9.8rem;
-    inline-size: min(220px, 88vw);
+    inset-block-start: 7.4rem;
+    inline-size: min(215px, 68vw);
+    padding: 0.42rem 0.55rem;
   }
-  .hud-bottom { gap: 0.28rem; }
-  .speed-cluster { inline-size: 100%; padding: 0.28rem 0.55rem; gap: 0.16rem; }
-  .controller-stack { inline-size: 100%; gap: 0.2rem; flex: 1 1 100%; }
-  .cabin-comfort-card { inline-size: 100%; padding: 0.22rem 0.48rem; gap: 0.12rem; }
+
+  .bottom-dock { gap: 0.16rem; }
+  .hud-bottom {
+    gap: 0.24rem;
+    align-items: stretch;
+    padding-inline: max(0.4rem, env(safe-area-inset-left, 0px)) max(0.4rem, env(safe-area-inset-right, 0px));
+  }
+  /* 讓車廂卡與時速卡並排於底部第 1 列，不打破桌機版結構！ */
+  .controller-stack { display: contents; }
+  .speed-cluster {
+    order: 1;
+    flex: 1 1 42%;
+    min-inline-size: 0;
+    padding: 0.28rem 0.46rem;
+    gap: 0.14rem;
+  }
+  .speed-num { font-size: 1.45rem; }
+  .limit-badge { font-size: 0.62rem; padding: 0.05rem 0.3rem; border-width: 2px; }
+  .score-row { font-size: 0.62rem; }
+
+  .cabin-comfort-card {
+    order: 2;
+    flex: 1 1 54%;
+    min-inline-size: 0;
+    inline-size: auto;
+    padding: 0.24rem 0.42rem;
+    gap: 0.1rem;
+  }
+  .cabin-comfort-card .comfort-head { font-size: 0.6rem; gap: 0.25rem; }
+  .cabin-comfort-card .comfort-head > span:first-child { display: none; }
   .cabin-svg { block-size: 32px; }
-  .controller-cluster { padding: 0.32rem 0.45rem; gap: 0.24rem; }
-  .notch-btn { font-size: 0.56rem; min-block-size: 22px; }
-  .action-cluster { flex-direction: row; padding: 0.32rem 0.45rem; }
-  .bell-btn { min-inline-size: 62px; font-size: 0.76rem; }
-  .sound-btn { padding: 0 0.42rem; font-size: 0.66rem; }
-  .attrib-bar { font-size: 0.56rem; }
+
+  .controller-cluster {
+    order: 3;
+    flex: 1 1 100%;
+    padding: 0.26rem 0.44rem;
+    gap: 0.2rem;
+  }
+  .analog-row { gap: 0.35rem; }
+  .notch-chip { font-size: 0.66rem; min-inline-size: 52px; padding: 0.06rem 0.28rem; }
+  .throttle-slider { block-size: 24px; }
+  .notch-bar { display: none; }
+  .step-controls { gap: 0.28rem; }
+  .step-btn { min-block-size: 36px; font-size: 0.76rem; }
+
+  .action-cluster {
+    order: 4;
+    flex: 1 1 100%;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.22rem 0.4rem;
+    gap: 0.28rem;
+  }
+  .reverser-row { flex: 0 0 92px; }
+  .dir-btn { min-block-size: 34px; font-size: 0.68rem; }
+  .bell-btn { flex: 1; flex-direction: row; min-block-size: 34px; min-inline-size: 0; font-size: 0.76rem; padding: 0.2rem 0.4rem; }
+  .eb-quick-btn { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 50px; min-block-size: 34px; }
+  .sound-btn { flex: 0 0 42px; min-block-size: 34px; padding: 0; }
+  .audio-label { display: none; }
+
+  .attrib-bar { font-size: 0.56rem; padding: 0.14rem 0.4rem max(0.14rem, env(safe-area-inset-bottom, 0px)); }
+  .attrib-long { display: none; }
+  .attrib-short { display: inline; }
 }
 
-@media (max-height: 460px) {
-  .station-text span, .notch-bar, .cctv-box { display: none; }
-  .speed-cluster, .controller-cluster, .action-cluster { padding: 0.24rem 0.42rem; }
+/* 手機橫式短高度最佳化：把 8 人車廂移離中央視野，縮小頂部按鈕避免蓋住右側 AR 號誌！ */
+@media (max-height: 480px) and (orientation: landscape) {
+  .top-dock { gap: 0.2rem; padding-block-start: max(0.25rem, env(safe-area-inset-top, 0px)); }
+  .station-pill { padding: 0.16rem 0.45rem; }
+  .station-text strong { font-size: 0.74rem; }
+  .station-text span { display: none; }
+  .load-pill { font-size: 0.6rem; padding: 0.12rem 0.38rem; }
+  .chip-btn { min-block-size: 28px; min-inline-size: 28px; padding: 0.12rem 0.42rem; font-size: 0.68rem; }
+  .signal-repeater { padding: 0.18rem 0.38rem; }
+  .sig-svg { inline-size: 22px; block-size: 32px; }
+  .sig-meta strong { font-size: 0.7rem; }
+  .sig-dist { font-size: 0.6rem; }
+
+  .bottom-dock { gap: 0.1rem; }
+  .hud-bottom {
+    flex-wrap: nowrap;
+    align-items: stretch;
+    gap: 0.28rem;
+    padding-inline: max(0.4rem, env(safe-area-inset-left, 0px)) max(0.4rem, env(safe-area-inset-right, 0px));
+  }
+  .controller-stack { display: contents; }
+  .speed-cluster {
+    order: 1;
+    flex: 0 0 124px;
+    min-inline-size: 0;
+    padding: 0.24rem 0.42rem;
+    gap: 0.1rem;
+  }
+  .speed-num { font-size: 1.32rem; }
+  .limit-badge { font-size: 0.58rem; padding: 0.04rem 0.24rem; border-width: 1.8px; }
+  .score-row { font-size: 0.58rem; }
+
+  .cabin-comfort-card {
+    order: 2;
+    flex: 0 0 148px;
+    min-inline-size: 0;
+    inline-size: auto;
+    padding: 0.2rem 0.36rem;
+    gap: 0.08rem;
+  }
+  .cabin-comfort-card .comfort-head { font-size: 0.56rem; gap: 0.2rem; }
+  .cabin-comfort-card .comfort-head > span:first-child { display: none; }
+  .cabin-svg { block-size: 26px; }
+
+  .controller-cluster {
+    order: 3;
+    flex: 1 1 auto;
+    padding: 0.22rem 0.4rem;
+    gap: 0.16rem;
+  }
+  .notch-chip { font-size: 0.62rem; min-inline-size: 46px; }
+  .throttle-slider { block-size: 20px; }
+  .notch-bar { display: none; }
+  .step-btn { min-block-size: 30px; font-size: 0.7rem; padding: 0 0.3rem; }
+
+  .action-cluster {
+    order: 4;
+    flex: 0 0 auto;
+    flex-direction: row;
+    align-items: center;
+    padding: 0.2rem 0.32rem;
+    gap: 0.22rem;
+  }
+  .reverser-row { flex: 0 0 74px; }
+  .dir-btn { min-block-size: 30px; font-size: 0.62rem; padding: 0.1rem 0.2rem; }
+  .bell-btn { min-block-size: 30px; min-inline-size: 54px; padding: 0.15rem 0.32rem; font-size: 0.68rem; }
+  .eb-quick-btn { display: inline-flex; align-items: center; justify-content: center; min-block-size: 30px; min-inline-size: 38px; font-size: 0.68rem; padding: 0.1rem 0.24rem; }
+  .sound-btn { min-block-size: 30px; min-inline-size: 32px; padding: 0 0.24rem; }
+  .audio-label { display: none; }
+
+  .stop-panel {
+    inset-block-end: 5.2rem;
+    inset-block-start: auto;
+    inline-size: 200px;
+    padding: 0.35rem 0.48rem;
+  }
+  .cctv-box { display: none; }
+  .attrib-bar { font-size: 0.54rem; padding: 0.1rem 0.4rem max(0.1rem, env(safe-area-inset-bottom, 0px)); }
+  .attrib-long { display: none; }
+  .attrib-short { display: inline; }
 }

@@ -353,6 +353,7 @@ class LrtSimulatorV2 {
     this.elSpeedTol = document.getElementById("speed-tol-band");
     this.elSpeedTick = document.getElementById("speed-limit-tick");
     this.elSpeedFill = document.getElementById("speed-fill");
+    this.elBottomDock = document.querySelector(".bottom-dock");
     this.elBtnDirF = document.getElementById("btn-dir-f");
     this.elBtnDirR = document.getElementById("btn-dir-r");
     this.elDist = document.getElementById("hud-dist");
@@ -594,6 +595,8 @@ class LrtSimulatorV2 {
     wireBlur("btn-reset-top", () => this.resetRun());
     wireBlur("btn-dir-f", () => this.setDirection(1));
     wireBlur("btn-dir-r", () => this.setDirection(-1));
+    const btnEbQuick = document.getElementById("btn-eb-quick");
+    if (btnEbQuick) btnEbQuick.addEventListener("click", (e) => { this.setHandle(-125, true); e.currentTarget.blur(); });
 
     const btnAssist = document.getElementById("btn-assist");
     btnAssist.addEventListener("click", (e) => {
@@ -606,10 +609,12 @@ class LrtSimulatorV2 {
     });
 
     const btnAudio = document.getElementById("btn-audio");
+    const audioLbl = btnAudio.querySelector(".audio-label");
     btnAudio.addEventListener("click", (e) => {
       this.audio.enabled = !this.audio.enabled;
       btnAudio.setAttribute("aria-pressed", String(this.audio.enabled));
-      btnAudio.textContent = this.audio.enabled ? "🔊 音效開" : "🔇 音效關";
+      btnAudio.firstChild.textContent = this.audio.enabled ? "🔊 " : "🔇 ";
+      if (audioLbl) audioLbl.textContent = this.audio.enabled ? "音效開" : "音效關";
       if (this.audio.enabled) this.audio.ensure();
       e.currentTarget.blur();
     });
@@ -1546,9 +1551,12 @@ class LrtSimulatorV2 {
             ctx.lineTo(pR.x, pR.y);
             ctx.stroke();
 
-            // 停止線下方清楚大字距離（如「33 m」/「12.4 m」）
-            const mx = (pL.x + pR.x) * 0.5;
-            const my = Math.max(pL.y, pR.y) + 14 * dpr;
+            // 停止線下方清楚大字距離（安全夾限在底部控制台之上，絕不被切一半！）
+            const mx = Math.max(44 * dpr, Math.min(this.fxCanvas.width - 44 * dpr, (pL.x + pR.x) * 0.5));
+            const dockPx = this.elBottomDock ? (this.elBottomDock.getBoundingClientRect().height * (this.fxCanvas.height / Math.max(1, this.fxCanvas.clientHeight))) : 0;
+            const maxSafeY = this.fxCanvas.height - dockPx - 20 * dpr;
+            const rawY = Math.max(pL.y, pR.y) + 14 * dpr;
+            const my = Math.min(rawY, maxSafeY);
             const txt = dist >= 15 ? `${Math.round(dist)} m` : `${dist.toFixed(1)} m`;
             ctx.font = `900 ${Math.round(15 * dpr)}px "Noto Sans TC", system-ui, sans-serif`;
             const tw = ctx.measureText(txt).width + 16 * dpr;

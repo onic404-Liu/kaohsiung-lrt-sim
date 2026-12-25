@@ -240,9 +240,9 @@
               <button type="button" class="notch-btn is-p" data-val="100" aria-label="全速電門 P4">P4</button>
             </div>
             <div class="step-controls">
-              <button id="btn-brake" type="button" class="step-btn brake" aria-label="微幅減速煞車 (S)">▼ 煞車 (S)</button>
+              <button id="btn-brake" type="button" class="step-btn brake" aria-label="微幅減速煞車 (S)">▼ 煞車<span class="kbd-hint"> (S)</span></button>
               <button id="btn-coast" type="button" class="step-btn coast" aria-label="惰行 N (X)">N 惰行</button>
-              <button id="btn-accel" type="button" class="step-btn accel" aria-label="微幅加速電門 (W)">▲ 加速 (W)</button>
+              <button id="btn-accel" type="button" class="step-btn accel" aria-label="微幅加速電門 (W)">▲ 加速<span class="kbd-hint"> (W)</span></button>
             </div>
           </div>
         </div>
@@ -255,20 +255,24 @@
           </div>
           <button id="btn-bell" type="button" class="bell-btn" aria-label="鳴放警鈴叮噹聲 (空白鍵)">
             🔔 警鈴
-            <small>Space</small>
+            <small class="kbd-hint">Space</small>
+          </button>
+          <button id="btn-eb-quick" type="button" class="eb-quick-btn" aria-label="緊急煞車 EB">
+            EB
           </button>
           <button id="btn-audio" type="button" class="sound-btn" aria-pressed="true" aria-label="切換音效開關">
-            🔊 音效開
+            🔊 <span class="audio-label">音效開</span>
           </button>
         </div>
       </section>
 
       <footer class="attrib-bar">
         <span>© OpenStreetMap contributors</span>
-        <span aria-hidden="true">·</span>
-        <span>Google 街景／空照僅作結構觀察（2024/07–2026/01）</span>
-        <span aria-hidden="true">·</span>
-        <span>個人非營利練習</span>
+        <span class="attrib-long" aria-hidden="true">·</span>
+        <span class="attrib-long">Google 街景／空照僅作結構觀察（2024/07–2026/01）</span>
+        <span class="attrib-long" aria-hidden="true">·</span>
+        <span class="attrib-short">· 街景僅供核對</span>
+        <span class="attrib-long">個人非營利練習</span>
       </footer>
     </div>
   </main>

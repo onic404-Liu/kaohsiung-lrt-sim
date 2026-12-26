@@ -234,11 +234,14 @@ const FRAG_SHADER = /* glsl */ `
   void main() {
     vec2 baseUv = coverUv(vUv, uAspect, 16.0 / 9.0);
     float dA = sampleDepthMeters(uDepthA, clamp(baseUv, vec2(0.001), vec2(0.999)));
-    vec4 colA = texture2D(uColorA, clamp(parallaxUv(baseUv, dA, uDeltaS * uBlend, uFovA), vec2(0.001), vec2(0.999)));
+    vec2 wUvA = clamp(parallaxUv(baseUv, dA, uDeltaS * uBlend, uFovA), vec2(0.001), vec2(0.999));
+    // 直接在 Shader 翻轉 V 軸（相容全部 iOS Safari / Android Chrome，不依賴 imageOrientation）
+    vec4 colA = texture2D(uColorA, vec2(wUvA.x, 1.0 - wUvA.y));
     vec4 sceneCol = colA;
     if (uHasTwo > 0.5) {
       float dB = sampleDepthMeters(uDepthB, clamp(baseUv, vec2(0.001), vec2(0.999)));
-      vec4 colB = texture2D(uColorB, clamp(parallaxUv(baseUv, dB, -uDeltaS * (1.0 - uBlend), uFovB), vec2(0.001), vec2(0.999)));
+      vec2 wUvB = clamp(parallaxUv(baseUv, dB, -uDeltaS * (1.0 - uBlend), uFovB), vec2(0.001), vec2(0.999));
+      vec4 colB = texture2D(uColorB, vec2(wUvB.x, 1.0 - wUvB.y));
       float wA = 1.0 - uBlend;
       float wB = uBlend;
       float aMix = colA.a * wA + colB.a * wB;
@@ -292,7 +295,14 @@ class LrtSimulatorV2 {
     this.audio = new LrtAudio();
     this.manifest = null;
     this.frames = [];
-    this.loadedFrames = new Map();
+    // 滑動視窗 LRU GPU 快取：原始壓縮封包留在一般記憶體，GPU 同時最多只留 16 張紋理 (~47MB，避免手機 OOM 閃退！)
+    this.rawPacks = new Map();        // packId -> { cBytes, dBytes }
+    this.availableFrames = new Map(); // idx -> meta（已下載完畢可供解碼之影格）
+    this.texCache = new Map();        // idx -> { colorTex, depthTex, bitmap, meta }（LRU）
+    this.decodingSet = new Set();     // 正在非同步解碼中的影格 idx
+    this.maxGpuFrames = 16;
+    this.lastActiveIdx = [-1, -1];
+    this.lastShownEntry = null;
 
     // v2 物理狀態（Citadis 305 真實參數）
     this.s = 66.0;
@@ -508,7 +518,11 @@ class LrtSimulatorV2 {
   }
 
   initThree() {
-    this.renderer = new THREE.WebGLRenderer({ canvas: this.glCanvas, antialias: true, powerPreference: "high-performance" });
+    this.renderer = new THREE.WebGLRenderer({ canvas: this.glCanvas, antialias: false, powerPreference: "high-performance" });
+    this.glCanvas.addEventListener("webglcontextlost", (e) => {
+      e.preventDefault();
+      this.showToast("⚠ 裝置顯示記憶體暫時吃緊，正在恢復畫面…", 3.0);
+    });
     this.renderer.autoClear = false;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.scene = new THREE.Scene();
@@ -886,9 +900,12 @@ class LrtSimulatorV2 {
       const sparsePack = this.manifest.packs.find((p) => p.sparse);
       this.elBootStatus.textContent = `載入稀疏關鍵影格（${sparsePack.count} 張，${(sparsePack.color_bytes / 1048576).toFixed(1)} MB）…`;
       this.elBootBar.style.inlineSize = "35%";
-      await this.loadPack(sparsePack, (pct) => {
-        this.elBootBar.style.inlineSize = `${Math.round(35 + pct * 60)}%`;
-      });
+      await this.loadPack(sparsePack);
+      this.elBootBar.style.inlineSize = "75%";
+
+      // 預先只解碼起點附近的 4 張影格即可開玩（顯存僅 ~12MB！）
+      const initialList = this.getBracketingMetaSorted(this.s, 4);
+      await Promise.all(initialList.map((m) => this.decodeFrameToGpu(m)));
 
       this.elBootBar.style.inlineSize = "100%";
       this.elBoot.classList.add("is-hidden");
@@ -904,18 +921,38 @@ class LrtSimulatorV2 {
     }
   }
 
-  async loadPack(pack, onProgress) {
+  async loadPack(pack) {
     const [cResp, dResp] = await Promise.all([fetch(pack.color_url), fetch(pack.depth_url)]);
+    if (!cResp.ok || !dResp.ok) throw new Error(`封包 ${pack.id} 下載失敗`);
     const [cBytes, dBytes] = await Promise.all([
       cResp.arrayBuffer().then((b) => new Uint8Array(b)),
       dResp.arrayBuffer().then((b) => new Uint8Array(b)),
     ]);
-    const targets = this.frames.filter((f) => f.p === pack.id);
-    const [dw, dh] = this.manifest.depth_resolution;
+    // 僅保留壓縮後原始位元組，絕不一次把 528 張塞進 GPU 顯存！
+    this.rawPacks.set(pack.id, { cBytes, dBytes });
+    for (const f of this.frames) {
+      if (f.p === pack.id) this.availableFrames.set(f.idx, f);
+    }
+    this.updateLoadPill();
+  }
 
-    for (let i = 0; i < targets.length; i++) {
-      const f = targets[i];
-      const bitmap = await createImageBitmap(new Blob([cBytes.subarray(f.co, f.co + f.cl)], { type: "image/webp" }), { imageOrientation: "flipY" });
+  async decodeFrameToGpu(meta) {
+    if (!meta) return null;
+    if (this.texCache.has(meta.idx)) {
+      const hit = this.texCache.get(meta.idx);
+      this.texCache.delete(meta.idx);
+      this.texCache.set(meta.idx, hit);
+      return hit;
+    }
+    if (this.decodingSet.has(meta.idx)) return null;
+    const raw = this.rawPacks.get(meta.p);
+    if (!raw) return null;
+    this.decodingSet.add(meta.idx);
+    try {
+      const [dw, dh] = this.manifest.depth_resolution;
+      const blob = new Blob([raw.cBytes.subarray(meta.co, meta.co + meta.cl)], { type: "image/webp" });
+      // 無選項解碼相容所有手機瀏覽器（V 軸翻轉交由 GLSL Shader 統一處理）
+      const bitmap = await createImageBitmap(blob);
       const colorTex = new THREE.Texture(bitmap);
       colorTex.colorSpace = THREE.SRGBColorSpace;
       colorTex.minFilter = THREE.LinearFilter;
@@ -924,7 +961,7 @@ class LrtSimulatorV2 {
       colorTex.flipY = false;
       colorTex.needsUpdate = true;
 
-      const rawZ = await inflateZlib(dBytes.subarray(f.do, f.do + f.dl));
+      const rawZ = await inflateZlib(raw.dBytes.subarray(meta.do, meta.do + meta.dl));
       const rgbaZ = new Uint8Array(dw * dh * 4);
       for (let y = 0; y < dh; y++) {
         const srcRow = (dh - 1 - y) * dw * 2;
@@ -941,20 +978,74 @@ class LrtSimulatorV2 {
       depthTex.magFilter = THREE.NearestFilter;
       depthTex.generateMipmaps = false;
       depthTex.needsUpdate = true;
-      this.loadedFrames.set(f.idx, { colorTex, depthTex, meta: f });
-      if (onProgress && i % 8 === 0) onProgress(i / targets.length);
+
+      const entry = { colorTex, depthTex, bitmap, meta };
+      this.texCache.set(meta.idx, entry);
+      this.evictOldGpuFrames();
+      return entry;
+    } catch (e) {
+      console.warn("影格解碼略過:", meta.idx, e);
+      return null;
+    } finally {
+      this.decodingSet.delete(meta.idx);
     }
-    this.updateLoadPill();
+  }
+
+  evictOldGpuFrames() {
+    while (this.texCache.size > this.maxGpuFrames) {
+      const oldestKey = this.texCache.keys().next().value;
+      if (oldestKey === this.lastActiveIdx[0] || oldestKey === this.lastActiveIdx[1]) {
+        // 保護當前畫面使用中的兩張，移至尾端改踢下一張
+        const keep = this.texCache.get(oldestKey);
+        this.texCache.delete(oldestKey);
+        this.texCache.set(oldestKey, keep);
+        continue;
+      }
+      const old = this.texCache.get(oldestKey);
+      this.texCache.delete(oldestKey);
+      if (old) {
+        old.colorTex.dispose();
+        old.depthTex.dispose();
+        if (old.bitmap && typeof old.bitmap.close === "function") old.bitmap.close();
+      }
+    }
+  }
+
+  getBracketingMetaSorted(targetS, prefetchCount = 4) {
+    const avail = Array.from(this.availableFrames.values()).sort((a, b) => a.s - b.s);
+    if (avail.length === 0) return [];
+    let pos = avail.findIndex((f) => f.s >= targetS);
+    if (pos === -1) pos = avail.length - 1;
+    const out = [];
+    const seen = new Set();
+    const pushIdx = (i) => {
+      if (i >= 0 && i < avail.length && !seen.has(avail[i].idx)) {
+        seen.add(avail[i].idx);
+        out.push(avail[i]);
+      }
+    };
+    pushIdx(pos - 1);
+    pushIdx(pos);
+    const dirStep = this.direction === -1 ? -1 : 1;
+    for (let k = 1; k <= prefetchCount; k++) pushIdx(pos + k * dirStep);
+    pushIdx(pos - dirStep);
+    return out;
   }
 
   async streamRemainingPacks() {
+    const isCoarse = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
     for (const p of this.manifest.packs.filter((x) => !x.sparse)) {
-      try { await this.loadPack(p); } catch (e) { console.warn(e); }
+      try {
+        await this.loadPack(p);
+        if (isCoarse) await new Promise((r) => setTimeout(r, 180));
+      } catch (e) {
+        console.warn("背景封包略過:", p.id, e);
+      }
     }
   }
 
   updateLoadPill() {
-    const n = this.loadedFrames.size;
+    const n = this.availableFrames.size;
     const tot = this.manifest ? this.manifest.total_frames : n;
     this.elLoadPill.textContent = n >= tot ? `影格就緒 ${n}/${tot}` : `串流中 ${n}/${tot}`;
   }
@@ -1391,12 +1482,20 @@ class LrtSimulatorV2 {
   }
 
   findBracketingLoadedFrames(targetS) {
+    // 觸發滑動視窗預先解碼前方／後方鄰近影格（上限 16 張 GPU 紋理）
+    const wantList = this.getBracketingMetaSorted(targetS, 4);
+    for (const m of wantList) {
+      if (!this.texCache.has(m.idx) && !this.decodingSet.has(m.idx)) {
+        this.decodeFrameToGpu(m);
+      }
+    }
     let bestLow = null, bestHigh = null;
-    for (const entry of this.loadedFrames.values()) {
+    for (const entry of this.texCache.values()) {
       const fs = entry.meta.s;
       if (fs <= targetS && (!bestLow || fs > bestLow.meta.s)) bestLow = entry;
       if (fs >= targetS && (!bestHigh || fs < bestHigh.meta.s)) bestHigh = entry;
     }
+    if (!bestLow && !bestHigh) return [this.lastShownEntry, null];
     if (!bestLow) return [bestHigh, null];
     if (!bestHigh || bestLow.meta.idx === bestHigh.meta.idx) return [bestLow, null];
     return [bestLow, bestHigh];
@@ -1623,6 +1722,8 @@ class LrtSimulatorV2 {
 
     const [entryA, entryB] = this.findBracketingLoadedFrames(this.s);
     if (entryA) {
+      this.lastShownEntry = entryA;
+      this.lastActiveIdx = [entryA.meta.idx, entryB ? entryB.meta.idx : -1];
       this.uniforms.uColorA.value = entryA.colorTex;
       this.uniforms.uDepthA.value = entryA.depthTex;
       this.uniforms.uFovA.value = entryA.meta.fov;

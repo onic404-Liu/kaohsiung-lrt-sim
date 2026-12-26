@@ -2,7 +2,7 @@
 // 高效能建置 5.32 km 雙軌草皮／高架橋／馬路／海灣水岸／模組建築／龍貓隧道／雨豆樹廊道
 
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js";
-import { TOTAL_LENGTH, STATIONS, getPoseAtS, getBiomeAtS } from "./route_top10.js";
+import { TOTAL_LENGTH, STATIONS, getPoseAtS, getBiomeAtS, elevationAtS } from "./route_top10.js";
 
 // 決定性偽亂數（確保每次載入街景完全一致）
 function mulberry32(seed) {
@@ -118,8 +118,8 @@ export function buildModularWorld(scene, signals) {
   const worldGroup = new THREE.Group();
   scene.add(worldGroup);
 
-  // 1. 廣域地平面與柔和晴空地平線
-  const groundMat = new THREE.MeshLambertMaterial({ color: 0xc8d2c6 });
+  // 1. 廣域陸地底盤（清爽綠灰大地，絕不讓水面滲入平地軌道）
+  const groundMat = new THREE.MeshLambertMaterial({ color: 0xbfd0b6 });
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(14000, 14000), groundMat);
   ground.rotation.x = -Math.PI / 2;
   ground.position.set(0, -0.32, -2600);
@@ -129,6 +129,19 @@ export function buildModularWorld(scene, signals) {
   const grassTrackMat = new THREE.MeshLambertMaterial({ color: 0x4b8f42 });
   worldGroup.add(new THREE.Mesh(buildRibbonGeometry(0, 1905, 4.0, -5.6, 2.2, 0.02), grassTrackMat));
   worldGroup.add(new THREE.Mesh(buildRibbonGeometry(2715, TOTAL_LENGTH, 4.0, -5.6, 2.2, 0.02), grassTrackMat));
+
+  // 沿線公園綠帶與海濱人行步道鋪面（讓軌道兩側與建築／護岸自然銜接）
+  const parkMat = new THREE.MeshLambertMaterial({ color: 0x67a354 });
+  const plazaMat = new THREE.MeshLambertMaterial({ color: 0xc9cec8 });
+  // 亞灣星光水岸公園步道（C8-C9 左側 -6m..-30m）
+  worldGroup.add(new THREE.Mesh(buildRibbonGeometry(1020, 1960, 8, -30, -6.0, -0.06), plazaMat));
+  // C11 跨河橋下兩岸地面廣場（強制貼齊地面 y=-0.10m，絕不跟著橋面浮空！）
+  worldGroup.add(new THREE.Mesh(buildRibbonGeometry(1880, 2050, 8, -95, 95, (s) => -elevationAtS(s) - 0.10), parkMat));
+  worldGroup.add(new THREE.Mesh(buildRibbonGeometry(2210, 2730, 8, -95, 95, (s) => -elevationAtS(s) - 0.10), plazaMat));
+  // 駁二大義港濱步道（C12 左側 -6m..-30m）
+  worldGroup.add(new THREE.Mesh(buildRibbonGeometry(2720, 3160, 8, -30, -6.0, -0.06), plazaMat));
+  // 美術館與愛河之心兩側公園綠帶
+  worldGroup.add(new THREE.Mesh(buildRibbonGeometry(3560, 4820, 10, -42, 42, -0.12), parkMat));
 
   // 雙側緣石（白灰水泥條）
   const curbMat = new THREE.MeshLambertMaterial({ color: 0xd8ddd8 });
@@ -182,42 +195,53 @@ export function buildModularWorld(scene, signals) {
   });
   worldGroup.add(pierInst);
 
-  // 6. 高雄港灣、愛河灣與愛河之心水面（動態微微反光）
+  // 6. 符合真實地形的水域與水泥護岸堤防（絕不在海中央開車！）
   const waterMat = new THREE.MeshStandardMaterial({
     color: 0x1e86b8,
     roughness: 0.2,
     metalness: 0.16,
   });
-  // 愛河灣出海口大片藍海（精準覆蓋 C11 真愛碼頭高架橋正下方與左右港灣！）
-  const bayCenter = getPoseAtS(2300);
-  const bayWater = new THREE.Mesh(new THREE.PlaneGeometry(950, 950), waterMat);
-  bayWater.rotation.x = -Math.PI / 2;
-  bayWater.position.set(bayCenter.pos.x, -0.04, bayCenter.pos.z);
-  worldGroup.add(bayWater);
+  const seawallMat = new THREE.MeshLambertMaterial({ color: 0xd4d9dc });
 
-  // 高雄港水岸（C8 展覽館 / C9 旅運中心左側海景）
-  const portCenter = getPoseAtS(1450);
-  const portPos = portCenter.pos.clone().addScaledVector(portCenter.right, -320);
-  const portWater = new THREE.Mesh(new THREE.PlaneGeometry(600, 1100), waterMat);
-  portWater.rotation.x = -Math.PI / 2;
-  portWater.rotation.z = portCenter.yaw;
-  portWater.position.set(portPos.x, -0.04, portPos.z);
-  worldGroup.add(portWater);
+  // 6A. 高雄港水岸（嚴格位於左側堤防 -30m 以外，強制貼齊海平面 y=-0.18m！）
+  worldGroup.add(new THREE.Mesh(buildRibbonGeometry(1020, 2050, 10, -420, -31, (s) => -elevationAtS(s) - 0.18), waterMat));
+  worldGroup.add(new THREE.Mesh(buildExtrudedWall(1020, 2050, 8, -30.5, -0.35, 0.85, 1.4), seawallMat));
 
-  // 愛河之心如意湖雙湖水景（C24 左右水岸）
+  // 6B. 愛河出海口河道（C11 高架橋只跨過 s=2050..2210 約 160m 寬的水道！兩岸皆為陸地護岸）
+  const riverPose = getPoseAtS(2130);
+  const riverWater = new THREE.Mesh(new THREE.PlaneGeometry(760, 160), waterMat);
+  riverWater.rotation.x = -Math.PI / 2;
+  riverWater.rotation.z = riverPose.yaw;
+  const riverPos = riverPose.pos.clone().addScaledVector(riverPose.right, -120);
+  riverWater.position.set(riverPos.x, -0.16, riverPos.z);
+  worldGroup.add(riverWater);
+
+  // 愛河河口東岸（s=2050）與西岸（s=2210）立體水泥護岸堤防
+  for (const bankS of [2050, 2210]) {
+    const bp = getPoseAtS(bankS);
+    const bankWall = new THREE.Mesh(new THREE.BoxGeometry(240, 1.2, 2.2), seawallMat);
+    bankWall.position.set(bp.pos.x, 0.2, bp.pos.z);
+    bankWall.rotation.y = bp.yaw;
+    worldGroup.add(bankWall);
+  }
+
+  // 6C. 駁二大義港濱水面（嚴格位於左側堤防 -30m 以外，供純白大港橋跨越）
+  worldGroup.add(new THREE.Mesh(buildRibbonGeometry(2720, 3160, 10, -420, -31, -0.18), waterMat));
+  worldGroup.add(new THREE.Mesh(buildExtrudedWall(2720, 3160, 8, -30.5, -0.35, 0.85, 1.4), seawallMat));
+
+  // 6D. 愛河之心如意湖雙湖水景（嚴格退至軌道 ±42m 安全距離外，並加白色環湖步道框）
   const heartPose = getPoseAtS(4560);
-  const heartLakeGeo = new THREE.CircleGeometry(95, 28);
-  const heartLakeL = new THREE.Mesh(heartLakeGeo, waterMat);
-  heartLakeL.rotation.x = -Math.PI / 2;
-  const hPosL = heartPose.pos.clone().addScaledVector(heartPose.right, -110);
-  heartLakeL.position.set(hPosL.x, -0.03, hPosL.z);
-  worldGroup.add(heartLakeL);
-
-  const heartLakeR = new THREE.Mesh(new THREE.CircleGeometry(72, 24), waterMat);
-  heartLakeR.rotation.x = -Math.PI / 2;
-  const hPosR = heartPose.pos.clone().addScaledVector(heartPose.right, 95);
-  heartLakeR.position.set(hPosR.x, -0.03, hPosR.z - 25);
-  worldGroup.add(heartLakeR);
+  const lakeRingMat = new THREE.MeshLambertMaterial({ color: 0xdce0dc });
+  for (const [offR, offZ, radius] of [[-116, 0, 68], [108, -20, 56]]) {
+    const lp = heartPose.pos.clone().addScaledVector(heartPose.right, offR);
+    const ring = new THREE.Mesh(new THREE.CircleGeometry(radius + 5, 28), lakeRingMat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(lp.x, -0.07, lp.z + offZ);
+    const lake = new THREE.Mesh(new THREE.CircleGeometry(radius, 28), waterMat);
+    lake.rotation.x = -Math.PI / 2;
+    lake.position.set(lp.x, -0.05, lp.z + offZ);
+    worldGroup.add(ring, lake);
+  }
 
   // 7. 平交路口黃黑警示鋪面＋白色停止線＋3D 專用號誌燈柱
   const crossMat = new THREE.MeshLambertMaterial({ color: 0xd9a94a });
@@ -327,6 +351,31 @@ export function buildModularWorld(scene, signals) {
     }
   }
 
+  // 補植公園與水岸背景綠樹群（豐富星光公園、真愛碼頭、哈瑪星草皮、美術館與愛河之心！）
+  for (let s = 40; s < TOTAL_LENGTH - 40; s += 26) {
+    const biome = getBiomeAtS(s);
+    const p = getPoseAtS(s);
+    // 陸地右側公園與街角綠樹
+    if (biome !== "bay_viaduct" || s > 2240) {
+      const rOff = 22 + rand() * 34;
+      const tp = p.pos.clone().addScaledVector(p.right, rOff);
+      tp.y = 0;
+      treePlacements.push({ pos: tp, scale: 1.0 + rand() * 0.45, arch: 0, style: "street" });
+    }
+    // 左側水岸步道樹（港岸堤防內側 -14..-26m）或草皮公園樹（哈瑪星／美術館／愛河之心）
+    if (biome === "harbor_expo" || biome === "harbor_cruise" || biome === "pier2_art") {
+      if (rand() < 0.65) {
+        const tp = p.pos.clone().addScaledVector(p.right, -(14 + rand() * 11));
+        tp.y = 0;
+        treePlacements.push({ pos: tp, scale: 0.9 + rand() * 0.35, arch: 0, style: "street" });
+      }
+    } else if (biome === "hamasen_park" || biome === "totoro_tunnel" || biome === "love_river_heart") {
+      const tp = p.pos.clone().addScaledVector(p.right, -(18 + rand() * 24));
+      tp.y = 0;
+      treePlacements.push({ pos: tp, scale: 1.05 + rand() * 0.45, arch: 0, style: "street" });
+    }
+  }
+
   // 樹幹與樹冠 InstancedMesh
   const trunkGeo = new THREE.CylinderGeometry(0.18, 0.28, 3.8, 6);
   const trunkMat = new THREE.MeshLambertMaterial({ color: 0x4e3b2b });
@@ -404,6 +453,33 @@ export function buildModularWorld(scene, signals) {
       let col = biome === "pier2_art" ? 0xa35947 : (rand() > 0.5 ? 0xd5d0c8 : 0xc7ced4);
       const posL = p.pos.clone().addScaledVector(p.right, -(25 + d * 0.5 + rand() * 5));
       buildings.push({ x: posL.x, y: h * 0.5, z: posL.z, w, h, d, yaw: p.yaw, col });
+    }
+  }
+
+  // 9B. 遠景高雄天際線建築群（第二、三排遠景高樓，填滿空曠地平線，嚴格避開海港水面！）
+  const skylineColors = [0xbac6d0, 0xc6cfd6, 0xd0d4d8, 0xb8c2c8, 0xcbc7bf];
+  for (let s = 40; s < TOTAL_LENGTH - 40; s += 38) {
+    const biome = getBiomeAtS(s);
+    const p = getPoseAtS(s);
+    // 右側（內陸市區側）全程皆有層次豐富的遠景天際線
+    if (!(s >= 2030 && s <= 2230)) { // 避開愛河河口水面
+      const distR = 68 + rand() * 95;
+      const h = (biome === "harbor_expo" || biome === "harbor_cruise" || biome === "boulevard_mall")
+        ? (34 + rand() * 58)
+        : (18 + rand() * 38);
+      const w = 18 + rand() * 20;
+      const d = 16 + rand() * 16;
+      const posR = p.pos.clone().addScaledVector(p.right, distR);
+      buildings.push({ x: posR.x, y: h * 0.5, z: posR.z, w, h, d, yaw: p.yaw, col: skylineColors[Math.floor(rand() * skylineColors.length)] });
+    }
+    // 左側非海港段（C3、C5、C14 後方、C21 美術館豪宅天際線、C24/C27 內陸市區）補遠景大樓
+    if (biome !== "harbor_expo" && biome !== "harbor_cruise" && biome !== "bay_viaduct" && biome !== "pier2_art") {
+      const distL = 78 + rand() * 95;
+      const h = biome === "totoro_tunnel" ? (28 + rand() * 44) : (18 + rand() * 34);
+      const w = 18 + rand() * 20;
+      const d = 16 + rand() * 16;
+      const posL = p.pos.clone().addScaledVector(p.right, -distL);
+      buildings.push({ x: posL.x, y: h * 0.5, z: posL.z, w, h, d, yaw: p.yaw, col: skylineColors[Math.floor(rand() * skylineColors.length)] });
     }
   }
 

@@ -1,0 +1,377 @@
+// 高雄輕軌十大超人氣車站 — 10 座專屬精繪特色站台與地標模組
+// 每站包含標準無障礙輕軌月台、站名綠色燈箱牌、停車標線 + 該站專屬高雄地標
+
+import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js";
+import { STATIONS, getPoseAtS } from "./route_top10.js";
+
+// 用 Canvas 繪製高解析度高雄輕軌風格站名牌貼圖
+function makeStationSignTexture(id, name, tag) {
+  const c = document.createElement("canvas");
+  c.width = 512;
+  c.height = 160;
+  const ctx = c.getContext("2d");
+
+  ctx.fillStyle = "#162028";
+  ctx.fillRect(0, 0, 512, 160);
+  // 經典高雄輕軌綠條
+  ctx.fillStyle = "#22a055";
+  ctx.fillRect(0, 0, 132, 160);
+  ctx.fillRect(0, 146, 512, 14);
+
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "900 54px 'Noto Sans TC', 'Microsoft JhengHei', sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(id, 66, 80);
+
+  ctx.textAlign = "left";
+  ctx.font = "800 46px 'Noto Sans TC', 'Microsoft JhengHei', sans-serif";
+  ctx.fillText(name, 152, 64);
+
+  ctx.fillStyle = "#b7e8c9";
+  ctx.font = "600 24px 'Noto Sans TC', 'Microsoft JhengHei', sans-serif";
+  ctx.fillText(tag, 152, 114);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+// 通用現代輕軌月台底座（位於本車左側 -1.75m 處，長 38m）
+function buildBasePlatform(st, accentColor = 0x22a055, canopyColor = 0xf0f4f5, withCanopy = true) {
+  const g = new THREE.Group();
+  const matConcrete = new THREE.MeshLambertMaterial({ color: 0xc9d0d3 });
+  const matYellow = new THREE.MeshLambertMaterial({ color: 0xf4c430 });
+  const matCanopy = new THREE.MeshLambertMaterial({ color: canopyColor });
+  const matPillar = new THREE.MeshLambertMaterial({ color: 0xdce2e5 });
+  const matAccent = new THREE.MeshLambertMaterial({ color: accentColor });
+
+  // 月台主體（位於本車左側 x = -2.35m，讓右側保持視野開闊，車尾向 +Z 延伸）
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.42, 38), matConcrete);
+  deck.position.set(-2.35, 0.21, 14);
+  g.add(deck);
+
+  // 月台邊緣黃色警示線
+  const edge = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.04, 38), matYellow);
+  edge.position.set(-1.18, 0.43, 14);
+  g.add(edge);
+
+  // 軌道停止線白條（位於 z = 0，即精確停靠點 st.s）
+  const stopMark = new THREE.Mesh(
+    new THREE.PlaneGeometry(2.2, 0.45),
+    new THREE.MeshBasicMaterial({ color: 0xffffff })
+  );
+  stopMark.rotation.x = -Math.PI / 2;
+  stopMark.position.set(0, 0.06, 0);
+  g.add(stopMark);
+
+  // 月台雨遮與立柱
+  if (withCanopy) {
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.24, 30), matCanopy);
+    roof.position.set(-2.45, 3.65, 14);
+    g.add(roof);
+
+    for (let z = 2; z <= 26; z += 8) {
+      const col = new THREE.Mesh(new THREE.BoxGeometry(0.32, 3.3, 0.32), matPillar);
+      col.position.set(-2.7, 2.0, z);
+      g.add(col);
+      const band = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.42, 0.35), matAccent);
+      band.position.set(-2.7, 2.7, z);
+      g.add(band);
+    }
+  }
+
+  // 醒目站名燈箱牌（面向來車方向，司機老遠就能看到！）
+  const signTex = makeStationSignTexture(st.id, st.name, st.tag);
+  const signMat = new THREE.MeshBasicMaterial({ map: signTex });
+  const signBox = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.88, 0.16), [
+    matPillar, matPillar, matPillar, matPillar, signMat, signMat,
+  ]);
+  signBox.position.set(-2.45, 3.05, 0.6);
+  g.add(signBox);
+
+  // 右側停車標「停」立牌（位於 z = 0）
+  const stopPost = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 1.8, 6), matPillar);
+  stopPost.position.set(1.55, 0.9, 0);
+  g.add(stopPost);
+  const stopBoard = new THREE.Mesh(
+    new THREE.BoxGeometry(0.45, 0.45, 0.06),
+    new THREE.MeshBasicMaterial({ color: 0x1976d2 })
+  );
+  stopBoard.position.set(1.55, 1.85, 0);
+  g.add(stopBoard);
+
+  return g;
+}
+
+export function buildAllHeroStations(scene) {
+  const animated = {
+    ferrisWheel: null,
+  };
+  const stationGroups = [];
+
+  for (const st of STATIONS) {
+    const pose = getPoseAtS(st.s);
+    const root = new THREE.Group();
+    root.position.copy(pose.pos);
+    root.rotation.y = pose.yaw; // 本地座標：-Z 前進、+Z 車後方、+X 右側、-X 左側
+
+    // 站體客製配色
+    let accent = 0x22a055;
+    let canopy = 0xf2f5f6;
+    if (st.id === "C3") accent = 0xd94832;      // 原民紅橙意象
+    if (st.id === "C12") accent = 0xa84d3a;     // 駁二紅磚意象
+    if (st.id === "C11") canopy = 0xe8f4fa;     // 愛河灣海藍白
+
+    const platform = buildBasePlatform(st, accent, canopy, true);
+    root.add(platform);
+
+    // ---------- 各站專屬高雄地標 ----------
+    if (st.id === "C3") {
+      // C3 前鎮之星：雙曲白色天空自行車橋橫跨軌道上方（z = -24m 前方！）
+      const matWhite = new THREE.MeshLambertMaterial({ color: 0xf7f9fa });
+      const matRed = new THREE.MeshLambertMaterial({ color: 0xd94e34 });
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(42, 0.65, 4.4), matWhite);
+      deck.position.set(0, 6.2, -24);
+      root.add(deck);
+      // 標誌性白色斜拱吊索造型
+      const arch = new THREE.Mesh(new THREE.TorusGeometry(13, 0.45, 8, 28, Math.PI), matWhite);
+      arch.position.set(0, 6.2, -24);
+      root.add(arch);
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(42, 0.25, 4.55), matRed);
+      stripe.position.set(0, 6.6, -24);
+      root.add(stripe);
+      for (const sx of [-16, 16]) {
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.65, 6.4, 8), matWhite);
+        leg.position.set(sx, 3.1, -24);
+        root.add(leg);
+      }
+    }
+
+    if (st.id === "C5") {
+      // C5 夢時代：大型商場量體 ＋ 旋轉「高雄之眼」巨型摩天輪（右側 +36m！）
+      const matMall = new THREE.MeshLambertMaterial({ color: 0xe6dfd5 });
+      const matMallGlass = new THREE.MeshStandardMaterial({ color: 0x6296b8, roughness: 0.2, metalness: 0.3 });
+      const mall = new THREE.Mesh(new THREE.BoxGeometry(36, 22, 76), matMall);
+      mall.position.set(38, 11, -10);
+      root.add(mall);
+      const mallBand = new THREE.Mesh(new THREE.BoxGeometry(36.6, 5.5, 68), matMallGlass);
+      mallBand.position.set(38, 14, -10);
+      root.add(mallBand);
+
+      // 高雄之眼摩天輪（會轉動！）
+      const wheelGroup = new THREE.Group();
+      wheelGroup.position.set(32, 39, -18);
+      wheelGroup.rotation.y = Math.PI * 0.12;
+      const rim = new THREE.Mesh(
+        new THREE.TorusGeometry(16, 0.55, 10, 36),
+        new THREE.MeshBasicMaterial({ color: 0xffe6f0 })
+      );
+      const innerRim = new THREE.Mesh(
+        new THREE.TorusGeometry(11.5, 0.3, 8, 28),
+        new THREE.MeshBasicMaterial({ color: 0x76d6ff })
+      );
+      wheelGroup.add(rim, innerRim);
+      const spokeMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+      const cabColors = [0xff6b8b, 0xffd166, 0x4cc9f0, 0x80ed99, 0xc77dff];
+      for (let i = 0; i < 12; i++) {
+        const ang = (i / 12) * Math.PI * 2;
+        const spoke = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 32, 5), spokeMat);
+        spoke.rotation.z = ang;
+        wheelGroup.add(spoke);
+        const cab = new THREE.Mesh(
+          new THREE.BoxGeometry(1.7, 1.9, 1.5),
+          new THREE.MeshLambertMaterial({ color: cabColors[i % cabColors.length] })
+        );
+        cab.position.set(Math.cos(ang) * 16, Math.sin(ang) * 16, 0);
+        wheelGroup.add(cab);
+      }
+      // 摩天輪 A 字腳架
+      const legMat = new THREE.MeshLambertMaterial({ color: 0xd0d8de });
+      for (const lz of [-5, 5]) {
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.65, 22, 6), legMat);
+        leg.position.set(32, 28, -18 + lz * 0.7);
+        leg.rotation.x = lz > 0 ? -0.22 : 0.22;
+        root.add(leg);
+      }
+      root.add(wheelGroup);
+      animated.ferrisWheel = wheelGroup;
+    }
+
+    if (st.id === "C8") {
+      // C8 高雄展覽館：銀白波浪造型展館（左側 -34m）＋ 遠景「高雄 85 大樓」雙腳巨塔（右側 +75m）
+      const matWave = new THREE.MeshStandardMaterial({ color: 0xdce4ea, metalness: 0.45, roughness: 0.3 });
+      for (let i = 0; i < 5; i++) {
+        const arch = new THREE.Mesh(new THREE.CylinderGeometry(9.5, 9.5, 16, 16, 1, false, 0, Math.PI), matWave);
+        arch.rotation.z = Math.PI / 2;
+        arch.scale.set(1, 0.75 + (i % 2) * 0.25, 1.2);
+        arch.position.set(-34, 4, -36 + i * 18);
+        root.add(arch);
+      }
+      // 高雄 85 大樓標誌性「高」字雙柱塔體（右側遠景）
+      const mat85 = new THREE.MeshStandardMaterial({ color: 0x56788d, metalness: 0.35, roughness: 0.35 });
+      const legA = new THREE.Mesh(new THREE.BoxGeometry(18, 65, 16), mat85);
+      legA.position.set(78, 32.5, -52);
+      const legB = new THREE.Mesh(new THREE.BoxGeometry(18, 65, 16), mat85);
+      legB.position.set(78, 32.5, -24);
+      const mid85 = new THREE.Mesh(new THREE.BoxGeometry(20, 48, 46), mat85);
+      mid85.position.set(78, 86, -38);
+      const top85 = new THREE.Mesh(new THREE.BoxGeometry(15, 36, 22), mat85);
+      top85.position.set(78, 126, -38);
+      const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 1.2, 22, 6), matWave);
+      spire.position.set(78, 154, -38);
+      root.add(legA, legB, mid85, top85, spire);
+    }
+
+    if (st.id === "C9") {
+      // C9 旅運中心：流線銀白巨艦郵輪旅運中心（左側 -36m）
+      const matShip = new THREE.MeshStandardMaterial({ color: 0xe8eff4, metalness: 0.4, roughness: 0.25 });
+      const matGlass = new THREE.MeshStandardMaterial({ color: 0x3b6e8c, metalness: 0.5, roughness: 0.2 });
+      const base = new THREE.Mesh(new THREE.BoxGeometry(22, 16, 78), matShip);
+      base.position.set(-36, 8, -16);
+      root.add(base);
+      // 標誌性傾斜流線鯨魚船首上部結構
+      const upper = new THREE.Mesh(new THREE.BoxGeometry(18, 22, 54), matShip);
+      upper.position.set(-36, 25, -26);
+      upper.rotation.x = -0.22;
+      root.add(upper);
+      const glassRibbon = new THREE.Mesh(new THREE.BoxGeometry(22.6, 6, 72), matGlass);
+      glassRibbon.position.set(-36, 12, -16);
+      root.add(glassRibbon);
+    }
+
+    if (st.id === "C11") {
+      // C11 真愛碼頭（高架站）：對岸高雄流行音樂中心（高流海音館蜂巢／海浪幾何建築群！）
+      const matKmc = new THREE.MeshStandardMaterial({ color: 0xf0f4f7, roughness: 0.35, metalness: 0.2 });
+      const matKmcBlue = new THREE.MeshStandardMaterial({ color: 0x2b7cb3, roughness: 0.25, metalness: 0.35 });
+      // 海音館蜂巢高塔（左側海灣對岸）
+      const hexTower = new THREE.Mesh(new THREE.CylinderGeometry(16, 18, 42, 6), matKmc);
+      hexTower.position.set(-64, 14, -45);
+      root.add(hexTower);
+      const hexAccent = new THREE.Mesh(new THREE.CylinderGeometry(16.4, 16.4, 12, 6), matKmcBlue);
+      hexAccent.position.set(-64, 24, -45);
+      root.add(hexAccent);
+      // 鯨魚堤岸幾何群（右側海灣）
+      for (let i = 0; i < 4; i++) {
+        const whale = new THREE.Mesh(new THREE.ConeGeometry(11, 16, 6), matKmc);
+        whale.position.set(42 + i * 4, 1, -70 + i * 24);
+        whale.scale.set(1.2, 0.85, 1.5);
+        root.add(whale);
+      }
+    }
+
+    if (st.id === "C12") {
+      // C12 駁二大義：紅磚倉庫群 ＋ 純白斜張「大港橋」（左側港灣！）
+      const matBrick = new THREE.MeshLambertMaterial({ color: 0xa24d3b });
+      const matRoof = new THREE.MeshLambertMaterial({ color: 0x5c362e });
+      for (let i = 0; i < 3; i++) {
+        const wh = new THREE.Mesh(new THREE.BoxGeometry(14, 7.5, 22), matBrick);
+        wh.position.set(18, 3.75, -36 + i * 28);
+        root.add(wh);
+        const rf = new THREE.Mesh(new THREE.ConeGeometry(11.5, 3.2, 4), matRoof);
+        rf.rotation.y = Math.PI / 4;
+        rf.scale.set(1, 1, 1.5);
+        rf.position.set(18, 9.1, -36 + i * 28);
+        root.add(rf);
+      }
+      // 純白斜張旋轉「大港橋」（左側 -44m）
+      const matBridge = new THREE.MeshLambertMaterial({ color: 0xf7fafc });
+      const bDeck = new THREE.Mesh(new THREE.BoxGeometry(62, 0.9, 6.5), matBridge);
+      bDeck.position.set(-44, 4.2, -22);
+      bDeck.rotation.y = 0.25;
+      root.add(bDeck);
+      // 白色貝殼海豚造型斜塔
+      const pylon = new THREE.Mesh(new THREE.ConeGeometry(3.2, 26, 6), matBridge);
+      pylon.position.set(-44, 15, -22);
+      pylon.rotation.z = -0.28;
+      root.add(pylon);
+    }
+
+    if (st.id === "C14") {
+      // C14 哈瑪星：百年舊鐵道多股道大草皮 ＋ 遠景青翠壽山 ＋ 復古紅磚舊車站
+      const matLawn = new THREE.MeshLambertMaterial({ color: 0x62a84b });
+      const lawn = new THREE.Mesh(new THREE.PlaneGeometry(180, 220), matLawn);
+      lawn.rotation.x = -Math.PI / 2;
+      lawn.position.set(32, 0.01, -20);
+      root.add(lawn);
+      // 舊鐵道多股並排鋼軌展示
+      const oldRailMat = new THREE.MeshLambertMaterial({ color: 0x73685f });
+      for (let r = 0; r < 5; r++) {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.08, 120), oldRailMat);
+        rail.position.set(14 + r * 5.2, 0.06, -15);
+        root.add(rail);
+      }
+      // 遠景壽山（青翠圓丘）
+      const matHill = new THREE.MeshLambertMaterial({ color: 0x4b7d48 });
+      const hill1 = new THREE.Mesh(new THREE.SphereGeometry(120, 18, 12), matHill);
+      hill1.scale.set(1.6, 0.55, 1.3);
+      hill1.position.set(-95, -10, -140);
+      const hill2 = new THREE.Mesh(new THREE.SphereGeometry(95, 16, 10), matHill);
+      hill2.scale.set(1.5, 0.48, 1.2);
+      hill2.position.set(25, -14, -180);
+      root.add(hill1, hill2);
+    }
+
+    if (st.id === "C21") {
+      // C21 美術館（龍貓隧道出口）：白色圓弧藝術館量體＋綠意草坡
+      const matArt = new THREE.MeshLambertMaterial({ color: 0xf4f2ec });
+      const museum = new THREE.Mesh(new THREE.CylinderGeometry(24, 26, 14, 20), matArt);
+      museum.position.set(42, 7, -18);
+      root.add(museum);
+      const artWing = new THREE.Mesh(new THREE.BoxGeometry(22, 10, 48), matArt);
+      artWing.position.set(48, 5, 12);
+      root.add(artWing);
+      // 龍貓隧道拱頂標誌性加強綠葉門廊（就在進站前 z = 28..45m）
+      const matLeaf = new THREE.MeshLambertMaterial({ color: 0x438a3b });
+      for (let z = 34; z <= 58; z += 8) {
+        const archLeaf = new THREE.Mesh(new THREE.TorusGeometry(6.2, 1.8, 7, 14, Math.PI), matLeaf);
+        archLeaf.position.set(-1.5, 3.6, z);
+        root.add(archLeaf);
+      }
+    }
+
+    if (st.id === "C24") {
+      // C24 愛河之心：如意湖雙湖弧形白色景觀橋 ＋ 夜間感暖光橋拱意象
+      const matArch = new THREE.MeshLambertMaterial({ color: 0xf4f6f8 });
+      const matGlow = new THREE.MeshBasicMaterial({ color: 0xffe49e });
+      const bridgeDeck = new THREE.Mesh(new THREE.BoxGeometry(58, 0.7, 4.2), matArch);
+      bridgeDeck.position.set(-54, 3.2, -26);
+      bridgeDeck.rotation.y = 0.4;
+      root.add(bridgeDeck);
+      const bridgeArch = new THREE.Mesh(new THREE.TorusGeometry(19, 0.48, 8, 28, Math.PI), matGlow);
+      bridgeArch.position.set(-54, 3.2, -26);
+      bridgeArch.rotation.y = 0.4;
+      root.add(bridgeArch);
+    }
+
+    if (st.id === "C27") {
+      // C27 灣仔內（專案起點 M839+CH）：標誌性「雨豆樹穿頂樹洞月台」
+      const matTrunk = new THREE.MeshLambertMaterial({ color: 0x4c3828 });
+      const matCanopy = new THREE.MeshLambertMaterial({ color: 0x367532 });
+      const treePositions = [
+        [-2.8, -6], [-2.5, 8], [-2.8, 22], [3.6, -4], [3.5, 12],
+      ];
+      for (const [tx, tz] of treePositions) {
+        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.46, 5.2, 8), matTrunk);
+        trunk.position.set(tx, 2.6, tz);
+        root.add(trunk);
+        const crown = new THREE.Mesh(new THREE.IcosahedronGeometry(4.6, 1), matCanopy);
+        crown.scale.set(1.45, 0.65, 1.45);
+        crown.position.set(tx, 5.8, tz);
+        root.add(crown);
+      }
+    }
+
+    scene.add(root);
+    stationGroups.push(root);
+  }
+
+  return {
+    stationGroups,
+    update(dt) {
+      if (animated.ferrisWheel) {
+        animated.ferrisWheel.rotation.z += dt * 0.22; // 摩天輪優雅緩慢旋轉
+      }
+    },
+  };
+}

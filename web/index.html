@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>高雄輕軌駕駛模擬器 v2｜C28 高雄高工 ➔ C27 灣仔內</title>
+  <title>高雄輕軌駕駛模擬器｜十大超人氣車站精華線</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%2322a055'/><text x='16' y='21' font-size='14' font-family='sans-serif' font-weight='bold' text-anchor='middle' fill='white'>LRT</text></svg>">
   <link rel="stylesheet" href="./style.css">
 </head>
 <body>
-  <main id="sim-stage" class="sim-stage" aria-label="高雄輕軌 C28 至 C27 駕駛模擬視窗">
+  <main id="sim-stage" class="sim-stage" aria-label="高雄輕軌十大超人氣車站駕駛模擬視窗">
     <!-- Three.js WebGL 深度補幀視景（含慣性點頭俯仰震動） -->
     <div id="view-rig" class="view-rig">
       <canvas id="gl-canvas" class="sim-canvas" aria-label="輕軌駕駛室前擋風玻璃視景"></canvas>
@@ -25,13 +25,16 @@
         <div class="station-pill" aria-live="polite">
           <span class="badge-lrt">LRT</span>
           <div class="station-text">
-            <strong id="hud-route">C28 高雄高工 ➔ C27 灣仔內</strong>
-            <span id="hud-zone">停靠於 C28 東南側月台</span>
+            <strong id="hud-route">C3 前鎮之星 ➔ C5 夢時代</strong>
+            <span id="hud-zone">C3 前鎮之星站 · 白色雙曲天空單車橋</span>
           </div>
         </div>
 
         <div class="top-actions">
-          <div id="load-pill" class="load-pill" aria-live="polite">載入中…</div>
+          <div id="load-pill" class="load-pill" aria-live="polite">第 1 / 10 站</div>
+          <button id="btn-stations" type="button" class="chip-btn is-accent" command="show-modal" commandfor="station-dialog" aria-label="選擇或跳過車站">
+            🚉 選站 / 跳站
+          </button>
           <button id="btn-assist" type="button" class="chip-btn" aria-pressed="false" aria-label="切換定速限速輔助">
             限速輔助：關
           </button>
@@ -105,7 +108,7 @@
       <div class="cctv-box" aria-hidden="true">
         <div class="cctv-label">CCTV 月台對位</div>
         <div class="cctv-track">
-          <div class="cctv-platform">C27 月台</div>
+          <div id="cctv-platform-label" class="cctv-platform">C5 月台</div>
           <div class="cctv-ok-band"></div>
           <div class="cctv-stop-bar"></div>
           <div id="cctv-train" class="cctv-train"></div>
@@ -269,9 +272,9 @@
       <footer class="attrib-bar">
         <span>© OpenStreetMap contributors</span>
         <span class="attrib-long" aria-hidden="true">·</span>
-        <span class="attrib-long">Google 街景／空照僅作結構觀察（2024/07–2026/01）</span>
+        <span class="attrib-long">高雄輕軌十大超人氣車站模組化 3D 精華線（非實體連續路線）</span>
         <span class="attrib-long" aria-hidden="true">·</span>
-        <span class="attrib-short">· 街景僅供核對</span>
+        <span class="attrib-short">· 十大熱門站精華線</span>
         <span class="attrib-long">個人非營利練習</span>
       </footer>
     </div>
@@ -280,34 +283,51 @@
   <!-- 啟動載入遮罩 -->
   <div id="boot-overlay" class="boot-overlay" role="status" aria-live="polite">
     <div class="boot-card">
-      <div class="badge-lrt big">C28 ➔ C27</div>
-      <h1>高雄輕軌司機員模擬器 v2</h1>
-      <p id="boot-status">正在載入路線與稀疏關鍵影格…</p>
+      <div class="badge-lrt big">十大熱門站精華線</div>
+      <h1>高雄輕軌司機員模擬器</h1>
+      <p id="boot-status">正在建置 10 座高雄地標站台與模組化 3D 街景…</p>
       <div class="boot-progress"><div id="boot-bar" class="boot-bar"></div></div>
       <p class="boot-hint">桌機：滑鼠滾輪微調（按住 Shift ±1%）· <kbd>W</kbd>/<kbd>S</kbd> 推桿 · <kbd>X</kbd> 惰行 · <kbd>E</kbd> 急煞 · <kbd>Space</kbd> 警鈴</p>
     </div>
   </div>
 
-  <!-- 原生 Modal：C27 進站成績結算 -->
+  <!-- 原生 Modal：十大車站「自由選站 / 跳站」 -->
+  <dialog id="station-dialog" class="station-dialog" aria-labelledby="station-dlg-title" closedby="any">
+    <div class="dialog-inner">
+      <div class="result-badge-row">
+        <span class="badge-lrt">自由跳站</span>
+        <button id="btn-skip-next" type="button" class="chip-btn is-accent">⏭ 直接跳至下一站</button>
+      </div>
+      <h1 id="station-dlg-title">選擇發車站點（可跳過任意車站）</h1>
+      <p class="result-tip">點選任一車站即可立即切到該站月台發車，自由體驗摩天輪、愛河灣高架橋、大港橋、龍貓隧道或樹洞月台！</p>
+      <div id="station-grid" class="station-grid" role="list"></div>
+      <form method="dialog" class="dialog-actions">
+        <button value="close" class="dlg-btn secondary" autofocus>關閉</button>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- 原生 Modal：各站進站成績結算 -->
   <dialog id="result-dialog" aria-labelledby="result-title" closedby="any">
     <div class="dialog-inner">
       <div class="result-badge-row">
-        <span class="badge-lrt">C27 灣仔內站</span>
+        <span id="res-station-badge" class="badge-lrt">C5 夢時代站</span>
         <span id="res-grade" class="grade-pill">S</span>
       </div>
       <h1 id="result-title">進站停妥結算</h1>
       <dl class="result-grid">
         <div><dt>停止線誤差</dt><dd id="res-error">0.0 cm</dd></div>
-        <div><dt>行駛時間</dt><dd id="res-time">00:00</dd></div>
+        <div><dt>本段耗時</dt><dd id="res-time">00:00</dd></div>
         <div><dt>乘客舒適度</dt><dd id="res-comfort">100%</dd></div>
-        <div><dt>路口警鈴</dt><dd id="res-bells">0 / 4</dd></div>
+        <div><dt>已完成站數</dt><dd id="res-bells">1 / 10</dd></div>
         <div><dt>超速警告</dt><dd id="res-overspeed">0 次</dd></div>
         <div><dt>綜合評分</dt><dd id="res-score">100</dd></div>
       </dl>
-      <p class="result-tip">想近距離欣賞前方鼎山街口西北側唯一的「<strong>雨豆樹穿頂樹洞月台</strong>」嗎？可以選擇繼續往前滑行！</p>
+      <p id="res-tip" class="result-tip">車門已完成上下客！準備發車前往下一站，或隨時跳過幾站前往想看的地標。</p>
       <form method="dialog" class="dialog-actions">
-        <button value="restart" class="dlg-btn secondary">重新發車 (C28)</button>
-        <button value="continue" class="dlg-btn primary" autofocus>繼續滑過路口看樹洞 ➔</button>
+        <button value="pick" class="dlg-btn secondary">🚉 跳過幾站／選站</button>
+        <button value="restart" class="dlg-btn secondary">重開本段</button>
+        <button id="res-btn-next" value="continue" class="dlg-btn primary" autofocus>繼續前往下一站 ➔</button>
       </form>
     </div>
   </dialog>
@@ -333,21 +353,23 @@
   <!-- 原生 Modal：資料來源與操作說明 -->
   <dialog id="info-dialog" aria-labelledby="info-title" closedby="any">
     <div class="dialog-inner">
-      <h1 id="info-title">v2 操作說明與資料依據</h1>
+      <h1 id="info-title">操作說明與十大車站架構</h1>
       <div class="info-scroll">
+        <h2>十大超人氣車站精華線（支援自由跳站）</h2>
+        <ul>
+          <li><strong>自由跳站／連續營運</strong>：可從 <code>C3 前鎮之星</code> 一路開到 <code>C27 灣仔內</code>，或隨時點選上方 <strong>「🚉 選站 / 跳站」</strong> 直接跳過中間站、體驗摩天輪、愛河灣高架橋、大港橋、龍貓隧道、愛河之心或樹洞月台。</li>
+          <li><strong>模組化即時 3D</strong>：依真實輕軌彎道半徑與高架坡度設計（非實體相鄰連接），沿線採模組化街景並為 10 座超人氣站台獨立建置高雄地標，手機與桌機皆可秒開流暢駕駛。</li>
+        </ul>
         <h2>真實操作與安全守則</h2>
         <ul>
-          <li><strong>無段主控推桿</strong>：支援<strong>滑鼠滾輪微調（±5%，按住 <kbd>Shift</kbd> 為 ±1%，過 <code>N</code> 點有定位吸附；不會誤觸 <code>EB</code>）</strong>、拖曳滑桿，或按 <kbd>W</kbd>/<kbd>S</kbd> 小步推進（每下 15%），<kbd>X</kbd> 回 <code>N</code> 惰行，<kbd>E</kbd> 急煞 <code>EB</code>，<kbd>Space</kbd> 雙響叮噹警鈴。</li>
-          <li><strong>限速輔助與 +5 km/h 容許帶</strong>：預設關閉輔助（可超過速限飆至 70 km/h）；限速線右側有 <strong>+5 km/h 黃色寬容帶</strong>（如 25→30、40→45 皆不警告、不扣分）。</li>
-          <li><strong>3D AR 號誌框與停止線距離</strong>：接近路口時直接於實景號誌框出動態目標框與即時白燈，並在軌道上繪製透視停止線與剩餘公尺數。</li>
-          <li><strong>F / R 慢速倒車</strong>：完全停妥（<code>0 km/h</code>）後可切換 <code>R 退</code>（限速 <code>5 km/h</code>）微調退回停止線內。</li>
-          <li><strong>專用五態白燈號誌</strong>：左上燈箱預告前方路口 — <strong>橫線固定</strong>＝停止不可越線；<strong>橫線＋三角閃爍</strong>＝已感應優先需求仍須停等；<strong>橫線＋三角固定</strong>＝準備轉綠；<strong>直線固定</strong>＝通行；<strong>直線閃爍</strong>＝快轉停止。</li>
-          <li><strong>乘客慣性與事故</strong>：依據 <strong>Citadis 305</strong> 真實參數（最大加速 <code>1.3 m/s²</code>、常用煞車 <code>1.2 m/s²</code>、急煞 <code>2.5 m/s²</code>）與急衝值（Jerk）計算慣性。急煞／猛催會讓乘客抱怨扣分；若發生<strong>乘客跌倒（舒適度歸零）、闖橫線紅燈、重大超速或嚴重過走</strong>，將立即停駛並顯示 <strong>YOU ARE FIRED.</strong></li>
+          <li><strong>無段主控推桿</strong>：支援<strong>滑鼠滾輪微調（±5%，按住 <kbd>Shift</kbd> 為 ±1%，過 <code>N</code> 點有定位吸附；不會誤觸 <code>EB</code>）</strong>、拖曳滑桿，或按 <kbd>W</kbd>/<kbd>S</kbd> 推桿，<kbd>X</kbd> 回 <code>N</code> 惰行，<kbd>E</kbd> 急煞 <code>EB</code>，<kbd>Space</kbd> 雙響叮噹警鈴。</li>
+          <li><strong>限速輔助與 +5 km/h 容許帶</strong>：預設關閉輔助（可飆至 70 km/h）；限速線右側有 <strong>+5 km/h 黃色寬容帶</strong>不警告、不扣分。</li>
+          <li><strong>3D 專用五態白燈號誌與 AR 框</strong>：接近平交路口時，實體 3D 號誌柱與 AR 動態框同步顯示五態白燈（橫線停／閃三角感應／固三角準備／直線行／閃直快停），並有車輛搶快闖入事件考驗急煞。</li>
+          <li><strong>F / R 慢速倒車</strong>：完全停妥（<code>0 km/h</code>）後可切換 <code>R 退</code>（限速 <code>5 km/h</code>）微調對位。</li>
         </ul>
-        <h2>資料來源與拍攝年月</h2>
+        <h2>資料來源與說明</h2>
         <ul>
-          <li><strong>OpenStreetMap</strong>（<code>© OpenStreetMap contributors</code>，Overpass API，2026/12 擷取）：雙向軌道（1435mm）、四座月台輪廓、道路與建築多邊形、351 筆門牌點。</li>
-          <li><strong>Google Maps 空照與街景</strong>（僅供人工肉眼觀察樓層與色調，未做貼圖）：C28 主線 <strong>2024/08</strong>、建工路口 <strong>2026/01</strong>、中段綠廊 <strong>2024/07–2026/01</strong>、C27 樹洞月台西南側 <strong>2026/01</strong>／東北側 <strong>2024/07</strong>。</li>
+          <li>路線參考 <strong>OpenStreetMap</strong>（<code>© OpenStreetMap contributors</code>）與高雄環狀輕軌公開站點特色；模組化街景建築採素雅現代造型，不含路人、車牌、電話或住戶資訊。</li>
           <li><strong>未測試項目</strong>：尚未於實體 iOS／Android 手機實機測試觸控與音效自動解鎖。</li>
         </ul>
       </div>

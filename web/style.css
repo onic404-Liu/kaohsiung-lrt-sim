@@ -252,6 +252,10 @@ html, body {
   to { transform: scale(1) translateY(0); opacity: 1; }
 }
 
+.signal-repeater[hidden] {
+  display: none !important;
+}
+
 .center-warning[hidden] {
   display: none !important;
 }
@@ -954,4 +958,83 @@ dialog[open]::backdrop {
   .attrib-bar { font-size: 0.54rem; padding: 0.1rem 0.4rem max(0.1rem, env(safe-area-inset-bottom, 0px)); }
   .attrib-long { display: none; }
   .attrib-short { display: inline; }
+}
+
+
+/* 十大車站「自由選站 / 跳站」按鈕與彈窗 */
+.chip-btn.is-accent {
+  background: rgba(34, 160, 85, 0.88);
+  border-color: #82ebb0;
+  color: #fff;
+}
+.chip-btn.is-accent:hover {
+  background: rgba(42, 184, 98, 0.96);
+}
+
+.station-dialog {
+  inline-size: min(620px, calc(100vw - 1.2rem));
+}
+
+.station-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.45rem;
+  max-block-size: 52dvh;
+  overflow-y: auto;
+  padding-inline-end: 0.25rem;
+}
+
+@media (max-width: 560px) {
+  .station-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.station-card-btn {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.5rem 0.62rem;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+}
+.station-card-btn:hover {
+  background: rgba(52, 208, 111, 0.16);
+  border-color: var(--lrt-green-bright);
+}
+.station-card-btn.is-current {
+  background: rgba(34, 160, 85, 0.28);
+  border-color: var(--lrt-green-bright);
+}
+.station-card-meta {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+  flex: 1;
+}
+.station-card-meta strong {
+  font-size: 0.88rem;
+  line-height: 1.2;
+}
+.station-card-meta span {
+  font-size: 0.7rem;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.station-grade-tag {
+  padding: 0.12rem 0.42rem;
+  border-radius: 999px;
+  background: var(--warn-amber);
+  color: #16181a;
+  font-size: 0.7rem;
+  font-weight: 900;
+  flex-shrink: 0;
 }

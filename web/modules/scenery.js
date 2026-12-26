@@ -4,6 +4,77 @@
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js";
 import { TOTAL_LENGTH, STATIONS, getPoseAtS, getBiomeAtS, elevationAtS } from "./route_top10.js";
 
+// 程式生成簡潔現代建築窗戶與樓層立面貼圖（不含店招／文字，供 InstancedMesh 染色共用）
+function makeBuildingFacadeTexture() {
+  const c = document.createElement("canvas");
+  c.width = 256;
+  c.height = 512;
+  const ctx = c.getContext("2d");
+  // 底牆
+  ctx.fillStyle = "#eef1f3";
+  ctx.fillRect(0, 0, 256, 512);
+  // 樓層分隔線與整齊窗戶排（8 層 × 4 窗）
+  const floors = 8;
+  const cols = 4;
+  const fh = 512 / floors;
+  const cw = 256 / cols;
+  for (let f = 0; f < floors; f++) {
+    const y0 = f * fh;
+    // 樓板陰影條
+    ctx.fillStyle = "rgba(70, 82, 92, 0.18)";
+    ctx.fillRect(0, y0, 256, 5);
+    // 陽台／窗戶
+    for (let col = 0; col < cols; col++) {
+      const x0 = col * cw + 9;
+      const w = cw - 18;
+      const h = fh * 0.54;
+      const yw = y0 + fh * 0.24;
+      // 深藍灰玻璃窗
+      ctx.fillStyle = "#52697a";
+      ctx.fillRect(x0, yw, w, h);
+      // 玻璃上方微反光
+      ctx.fillStyle = "rgba(185, 218, 240, 0.35)";
+      ctx.fillRect(x0 + 2, yw + 2, w - 4, h * 0.38);
+      // 窗框細線
+      ctx.strokeStyle = "rgba(235, 240, 244, 0.65)";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x0, yw, w, h);
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+
+// 程式生成柏油車道與白色車道虛線貼圖
+function makeRoadLaneTexture() {
+  const c = document.createElement("canvas");
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext("2d");
+  ctx.fillStyle = "#3a4046";
+  ctx.fillRect(0, 0, 256, 256);
+  // 細微路面顆粒
+  ctx.fillStyle = "rgba(255,255,255,0.03)";
+  for (let y = 0; y < 256; y += 8) {
+    ctx.fillRect(0, y, 256, 2);
+  }
+  // 兩側白邊實線
+  ctx.fillStyle = "rgba(235, 240, 242, 0.85)";
+  ctx.fillRect(10, 0, 6, 256);
+  ctx.fillRect(240, 0, 6, 256);
+  // 中央車道白色虛線
+  ctx.fillStyle = "rgba(245, 248, 250, 0.92)";
+  ctx.fillRect(124, 24, 8, 108);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+
 // 決定性偽亂數（確保每次載入街景完全一致）
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -157,8 +228,10 @@ export function buildModularWorld(scene, signals) {
     worldGroup.add(new THREE.Mesh(rGeo, railMat));
   }
 
-  // 4. 伴行柏油車道（地面段左右兩側）
-  const roadMat = new THREE.MeshLambertMaterial({ color: 0x3b4046 });
+  // 4. 伴行柏油車道（附白色車道虛線與白邊線，避開高架段）
+  const roadTex = makeRoadLaneTexture();
+  const roadMat = new THREE.MeshLambertMaterial({ map: roadTex });
+  const crossRoadMat = new THREE.MeshLambertMaterial({ color: 0x3a4046 });
   // 右側車道（避開高架段）
   worldGroup.add(new THREE.Mesh(buildRibbonGeometry(0, 1910, 6, 3.2, 13.5, 0.0), roadMat));
   worldGroup.add(new THREE.Mesh(buildRibbonGeometry(2710, TOTAL_LENGTH, 6, 3.2, 13.5, 0.0), roadMat));
@@ -166,6 +239,45 @@ export function buildModularWorld(scene, signals) {
   worldGroup.add(new THREE.Mesh(buildRibbonGeometry(0, 1020, 6, -15.5, -6.4, 0.0), roadMat));
   worldGroup.add(new THREE.Mesh(buildRibbonGeometry(2710, 3260, 6, -15.5, -6.4, 0.0), roadMat));
   worldGroup.add(new THREE.Mesh(buildRibbonGeometry(4120, TOTAL_LENGTH, 6, -15.5, -6.4, 0.0), roadMat));
+
+  // 4B. 現代市區路燈桿（每 28m 一盞，InstancedMesh 高效繪製）
+  const lampPositions = [];
+  for (let s = 26; s < TOTAL_LENGTH - 26; s += 28) {
+    if (s > 1890 && s < 2730) continue; // 高架段不放地面路燈
+    if (isNearCrossing(s, signals, 14) || isNearStation(s, 26)) continue;
+    const p = getPoseAtS(s);
+    lampPositions.push({ pos: p.pos.clone().addScaledVector(p.right, 14.0), yaw: p.yaw, side: 1 });
+    const b = getBiomeAtS(s);
+    if (b !== "harbor_expo" && b !== "harbor_cruise") {
+      lampPositions.push({ pos: p.pos.clone().addScaledVector(p.right, -16.0), yaw: p.yaw, side: -1 });
+    }
+  }
+  const lampPoleMat = new THREE.MeshLambertMaterial({ color: 0x8d99a2 });
+  const lampHeadMat = new THREE.MeshBasicMaterial({ color: 0xfff8de });
+  const lampPoleInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.07, 0.1, 6.8, 6), lampPoleMat, lampPositions.length);
+  const lampArmInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1.6, 0.09, 0.1), lampPoleMat, lampPositions.length);
+  const lampHeadInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.45, 0.1, 0.22), lampHeadMat, lampPositions.length);
+  const lampDummy = new THREE.Object3D();
+  lampPositions.forEach((lp, i) => {
+    lampDummy.position.set(lp.pos.x, 3.4, lp.pos.z);
+    lampDummy.rotation.set(0, lp.yaw, 0);
+    lampDummy.scale.set(1, 1, 1);
+    lampDummy.updateMatrix();
+    lampPoleInst.setMatrixAt(i, lampDummy.matrix);
+
+    const armX = -lp.side * 0.75;
+    const armWorld = lp.pos.clone().add(new THREE.Vector3(Math.cos(lp.yaw) * armX, 6.75, -Math.sin(lp.yaw) * armX));
+    lampDummy.position.copy(armWorld);
+    lampDummy.updateMatrix();
+    lampArmInst.setMatrixAt(i, lampDummy.matrix);
+
+    const headX = -lp.side * 1.45;
+    const headWorld = lp.pos.clone().add(new THREE.Vector3(Math.cos(lp.yaw) * headX, 6.68, -Math.sin(lp.yaw) * headX));
+    lampDummy.position.copy(headWorld);
+    lampDummy.updateMatrix();
+    lampHeadInst.setMatrixAt(i, lampDummy.matrix);
+  });
+  worldGroup.add(lampPoleInst, lampArmInst, lampHeadInst);
 
   // 5. 高架橋結構（C11 真愛碼頭跨愛河灣高架段 s=1900..2720）
   const viaductMat = new THREE.MeshLambertMaterial({ color: 0xd9dee2 });
@@ -256,7 +368,7 @@ export function buildModularWorld(scene, signals) {
     const pose = getPoseAtS(midS);
 
     // 橫交大馬路
-    const crossRoad = new THREE.Mesh(new THREE.PlaneGeometry(86, len + 4), roadMat);
+    const crossRoad = new THREE.Mesh(new THREE.PlaneGeometry(86, len + 4), crossRoadMat);
     crossRoad.rotation.x = -Math.PI / 2;
     crossRoad.rotation.z = pose.yaw;
     crossRoad.position.set(pose.pos.x, 0.035, pose.pos.z);
@@ -340,8 +452,8 @@ export function buildModularWorld(scene, signals) {
       continue;
     }
 
-    // 其他路段：標準綠廊行道樹（避開月台與海景左側）
-    if (isNearStation(s, 30)) continue;
+    // 其他路段：標準綠廊行道樹（避開月台、海景左側與 C5 夢時代專屬椰林精細區）
+    if (isNearStation(s, 30) || (s >= 495 && s <= 705)) continue;
     const p = getPoseAtS(s);
     if (rand() < 0.75) {
       treePlacements.push({ pos: p.pos.clone().addScaledVector(p.right, 3.4), scale: 0.85 + rand() * 0.3, arch: 0, style: "street" });
@@ -353,6 +465,7 @@ export function buildModularWorld(scene, signals) {
 
   // 補植公園與水岸背景綠樹群（豐富星光公園、真愛碼頭、哈瑪星草皮、美術館與愛河之心！）
   for (let s = 40; s < TOTAL_LENGTH - 40; s += 26) {
+    if (s >= 495 && s <= 705) continue; // 讓位給 C5 夢時代專屬精雕廣場與時代公園
     const biome = getBiomeAtS(s);
     const p = getPoseAtS(s);
     // 陸地右側公園與街角綠樹
@@ -376,49 +489,63 @@ export function buildModularWorld(scene, signals) {
     }
   }
 
-  // 樹幹與樹冠 InstancedMesh
+  // 樹幹與雙層立體樹冠 InstancedMesh（下層濃蔭 + 上層向陽暖綠，告別單一圓球！）
   const trunkGeo = new THREE.CylinderGeometry(0.18, 0.28, 3.8, 6);
   const trunkMat = new THREE.MeshLambertMaterial({ color: 0x4e3b2b });
-  const crownGeo = new THREE.IcosahedronGeometry(2.6, 1);
+  const crownGeo = new THREE.IcosahedronGeometry(2.5, 1);
   const crownMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
 
   const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, treePlacements.length);
   const crownInst = new THREE.InstancedMesh(crownGeo, crownMat, treePlacements.length);
+  const crownTopInst = new THREE.InstancedMesh(crownGeo, crownMat, treePlacements.length);
   const colorTmp = new THREE.Color();
 
   treePlacements.forEach((t, i) => {
+    const yawTree = rand() * Math.PI * 2;
     dummy.position.set(t.pos.x, t.pos.y + 1.8 * t.scale, t.pos.z);
-    dummy.rotation.set(0, rand() * Math.PI * 2, t.arch * 0.14);
+    dummy.rotation.set(0, yawTree, t.arch * 0.14);
     dummy.scale.set(t.scale, t.scale, t.scale);
     dummy.updateMatrix();
     trunkInst.setMatrixAt(i, dummy.matrix);
 
-    // 樹冠（龍貓隧道與雨豆樹拉寬覆蓋軌道上方！）
-    const spreadX = t.style === "totoro" ? 1.75 : (t.style === "raintree" ? 1.85 : 1.05);
-    const spreadY = t.style === "totoro" ? 1.15 : (t.style === "raintree" ? 0.82 : 0.95);
-    const canopyY = t.style === "totoro" ? 4.8 * t.scale : 4.2 * t.scale;
+    // 下層寬樹冠
+    const spreadX = t.style === "totoro" ? 1.75 : (t.style === "raintree" ? 1.85 : 1.12);
+    const spreadY = t.style === "totoro" ? 0.92 : (t.style === "raintree" ? 0.68 : 0.78);
+    const canopyY = t.style === "totoro" ? 4.5 * t.scale : 3.9 * t.scale;
     dummy.position.set(t.pos.x, t.pos.y + canopyY, t.pos.z);
+    dummy.rotation.set(0, yawTree, 0);
     dummy.scale.set(t.scale * spreadX, t.scale * spreadY, t.scale * spreadX);
     dummy.updateMatrix();
     crownInst.setMatrixAt(i, dummy.matrix);
 
-    if (t.style === "totoro") {
-      colorTmp.setHSL(0.28 + rand() * 0.04, 0.58, 0.36 + rand() * 0.09);
-    } else if (t.style === "raintree") {
-      colorTmp.setHSL(0.30 + rand() * 0.04, 0.48, 0.30 + rand() * 0.08);
-    } else {
-      colorTmp.setHSL(0.31 + rand() * 0.05, 0.44, 0.35 + rand() * 0.09);
-    }
+    // 上層錯落向陽樹冠（形成雙層蓬鬆有機輪廓）
+    const offX = (rand() - 0.5) * 0.9 * t.scale;
+    const offZ = (rand() - 0.5) * 0.9 * t.scale;
+    dummy.position.set(t.pos.x + offX, t.pos.y + canopyY + 1.35 * t.scale, t.pos.z + offZ);
+    dummy.rotation.set(0.18, yawTree + 1.1, 0.12);
+    dummy.scale.set(t.scale * spreadX * 0.72, t.scale * spreadY * 0.85, t.scale * spreadX * 0.72);
+    dummy.updateMatrix();
+    crownTopInst.setMatrixAt(i, dummy.matrix);
+
+    const baseH = t.style === "totoro" ? 0.28 : (t.style === "raintree" ? 0.30 : 0.31);
+    const baseS = t.style === "totoro" ? 0.55 : 0.45;
+    const baseL = t.style === "totoro" ? 0.34 : 0.32;
+    colorTmp.setHSL(baseH + rand() * 0.035, baseS, baseL + rand() * 0.06);
     crownInst.setColorAt(i, colorTmp);
+    // 上層偏亮微暖綠，增加陽光立體層次
+    colorTmp.setHSL(baseH - 0.015 + rand() * 0.03, baseS + 0.06, baseL + 0.10 + rand() * 0.05);
+    crownTopInst.setColorAt(i, colorTmp);
   });
   crownInst.instanceColor.needsUpdate = true;
-  worldGroup.add(trunkInst, crownInst);
+  crownTopInst.instanceColor.needsUpdate = true;
+  worldGroup.add(trunkInst, crownInst, crownTopInst);
 
   // 9. 模組化高雄街景建築群（依各區 Biome 呈現不同比例與色系，素雅現代風格）
   const buildings = [];
   for (let s = 30; s < TOTAL_LENGTH - 30; s += 24) {
     const biome = getBiomeAtS(s);
     if (biome === "bay_viaduct" || biome === "hamasen_park" || biome === "totoro_tunnel") continue;
+    if (s >= 495 && s <= 705) continue; // 讓位給 C5 夢時代本館、藍鯨館與時代公園
     if (isNearCrossing(s, signals, 18)) continue;
     const p = getPoseAtS(s);
 
@@ -484,8 +611,10 @@ export function buildModularWorld(scene, signals) {
   }
 
   const bldGeo = new THREE.BoxGeometry(1, 1, 1);
-  const bldMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
-  const bldInst = new THREE.InstancedMesh(bldGeo, bldMat, buildings.length);
+  const facadeTex = makeBuildingFacadeTexture();
+  const bldSideMat = new THREE.MeshLambertMaterial({ map: facadeTex, color: 0xffffff });
+  const bldRoofMat = new THREE.MeshLambertMaterial({ color: 0xd8dde0 });
+  const bldInst = new THREE.InstancedMesh(bldGeo, [bldSideMat, bldSideMat, bldRoofMat, bldRoofMat, bldSideMat, bldSideMat], buildings.length);
   buildings.forEach((b, i) => {
     dummy.position.set(b.x, b.y, b.z);
     dummy.rotation.set(0, b.yaw, 0);

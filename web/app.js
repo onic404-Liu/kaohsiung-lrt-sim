@@ -360,10 +360,10 @@ class LrtTop10Simulator {
 
     this.camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.3, 5200);
 
-    // 晴朗高雄日光照明（半球天空光 + 溫暖太陽平行光）
-    const hemi = new THREE.HemisphereLight(0xf2f8ff, 0x8ab07c, 1.25);
+    // 晴朗高雄日光照明（半球天空光改用中性暖灰地面反光，避免白橋底變成暗綠色）
+    const hemi = new THREE.HemisphereLight(0xf4f9ff, 0xc2c8c4, 1.18);
     this.scene.add(hemi);
-    const sun = new THREE.DirectionalLight(0xfff5e0, 1.4);
+    const sun = new THREE.DirectionalLight(0xfff6e5, 1.42);
     sun.position.set(220, 340, 140);
     this.scene.add(sun);
 
@@ -638,11 +638,35 @@ class LrtTop10Simulator {
       this.setHandle(next, false);
     }, { passive: false });
 
-    // 鍵盤操作
+    // 鍵盤操作：A/D 切換離散檔位、W/S 做 5% 微調（Shift+W/S 做 1% 微調）
+    const NOTCH_VALS = [-125, -100, -70, -35, 0, 25, 55, 80, 100];
+    const shiftNotch = (dir) => {
+      this.audio.ensure();
+      const cur = this.handleVal;
+      if (dir > 0) {
+        const next = NOTCH_VALS.find((v) => v > cur);
+        this.setHandle(next !== undefined ? next : 100, true);
+      } else {
+        const prev = [...NOTCH_VALS].reverse().find((v) => v < cur);
+        this.setHandle(prev !== undefined ? prev : -125, true);
+      }
+    };
+    const fineStepHandle = (dir, fine) => {
+      this.audio.ensure();
+      const step = fine ? 1 : 5;
+      const prev = this.handleVal;
+      let next = prev + dir * step;
+      if ((prev < 0 && next > 0) || (prev > 0 && next < 0)) next = 0;
+      next = Math.max(-100, Math.min(100, next));
+      this.setHandle(next, false);
+    };
+
     window.addEventListener("keydown", (e) => {
       if (e.target.tagName === "INPUT" && e.target.type !== "range") return;
-      if (e.code === "KeyW" || e.code === "ArrowUp") { e.preventDefault(); this.stepHandle(15); }
-      else if (e.code === "KeyS" || e.code === "ArrowDown") { e.preventDefault(); this.stepHandle(-15); }
+      if (e.code === "KeyD" || e.code === "ArrowRight") { e.preventDefault(); shiftNotch(1); }
+      else if (e.code === "KeyA" || e.code === "ArrowLeft") { e.preventDefault(); shiftNotch(-1); }
+      else if (e.code === "KeyW" || e.code === "ArrowUp") { e.preventDefault(); fineStepHandle(1, e.shiftKey); }
+      else if (e.code === "KeyS" || e.code === "ArrowDown") { e.preventDefault(); fineStepHandle(-1, e.shiftKey); }
       else if (e.code === "KeyX") { e.preventDefault(); this.setHandle(0); }
       else if (e.code === "KeyE") { e.preventDefault(); this.setHandle(-125); }
       else if (e.code === "KeyF") { e.preventDefault(); this.setDirection(1); }

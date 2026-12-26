@@ -3,6 +3,7 @@
 
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js";
 import { STATIONS, getPoseAtS } from "./route_top10.js";
+import { buildDetailedC5DreamMall } from "./station_c5_dreammall.js";
 
 // 用 Canvas 繪製高解析度高雄輕軌風格站名牌貼圖
 function makeStationSignTexture(id, name, tag) {
@@ -106,7 +107,7 @@ function buildBasePlatform(st, accentColor = 0x22a055, canopyColor = 0xf0f4f5, w
 
 export function buildAllHeroStations(scene) {
   const animated = {
-    ferrisWheel: null,
+    updaters: [],
   };
   const stationGroups = [];
 
@@ -115,6 +116,16 @@ export function buildAllHeroStations(scene) {
     const root = new THREE.Group();
     root.position.copy(pose.pos);
     root.rotation.y = pose.yaw; // 本地座標：-Z 前進、+Z 車後方、+X 右側、-X 左側
+
+    // 第 2 站 C5 夢時代使用專屬超高精細度示範模組！
+    if (st.id === "C5") {
+      const signTex = makeStationSignTexture(st.id, st.name, st.tag);
+      const c5Ctrl = buildDetailedC5DreamMall(root, st, signTex);
+      animated.updaters.push(c5Ctrl.update);
+      scene.add(root);
+      stationGroups.push(root);
+      continue;
+    }
 
     // 站體客製配色
     let accent = 0x22a055;
@@ -128,74 +139,24 @@ export function buildAllHeroStations(scene) {
 
     // ---------- 各站專屬高雄地標 ----------
     if (st.id === "C3") {
-      // C3 前鎮之星：雙曲白色天空自行車橋橫跨軌道上方（z = -24m 前方！）
+      // C3 前鎮之星：雙曲白色天空自行車橋橫跨軌道上方（提高淨空至 7.4m 避免壓頂）
       const matWhite = new THREE.MeshLambertMaterial({ color: 0xf7f9fa });
       const matRed = new THREE.MeshLambertMaterial({ color: 0xd94e34 });
-      const deck = new THREE.Mesh(new THREE.BoxGeometry(42, 0.65, 4.4), matWhite);
-      deck.position.set(0, 6.2, -24);
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(44, 0.55, 3.8), matWhite);
+      deck.position.set(0, 7.4, -24);
       root.add(deck);
       // 標誌性白色斜拱吊索造型
-      const arch = new THREE.Mesh(new THREE.TorusGeometry(13, 0.45, 8, 28, Math.PI), matWhite);
-      arch.position.set(0, 6.2, -24);
+      const arch = new THREE.Mesh(new THREE.TorusGeometry(13.5, 0.42, 8, 28, Math.PI), matWhite);
+      arch.position.set(0, 7.4, -24);
       root.add(arch);
-      const stripe = new THREE.Mesh(new THREE.BoxGeometry(42, 0.25, 4.55), matRed);
-      stripe.position.set(0, 6.6, -24);
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(44, 0.24, 3.95), matRed);
+      stripe.position.set(0, 7.75, -24);
       root.add(stripe);
-      for (const sx of [-16, 16]) {
-        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.65, 6.4, 8), matWhite);
-        leg.position.set(sx, 3.1, -24);
+      for (const sx of [-16.5, 16.5]) {
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.65, 7.6, 8), matWhite);
+        leg.position.set(sx, 3.7, -24);
         root.add(leg);
       }
-    }
-
-    if (st.id === "C5") {
-      // C5 夢時代：大型商場量體 ＋ 旋轉「高雄之眼」巨型摩天輪（右側 +36m！）
-      const matMall = new THREE.MeshLambertMaterial({ color: 0xe6dfd5 });
-      const matMallGlass = new THREE.MeshStandardMaterial({ color: 0x6296b8, roughness: 0.2, metalness: 0.3 });
-      const mall = new THREE.Mesh(new THREE.BoxGeometry(36, 22, 76), matMall);
-      mall.position.set(38, 11, -10);
-      root.add(mall);
-      const mallBand = new THREE.Mesh(new THREE.BoxGeometry(36.6, 5.5, 68), matMallGlass);
-      mallBand.position.set(38, 14, -10);
-      root.add(mallBand);
-
-      // 高雄之眼摩天輪（會轉動！）
-      const wheelGroup = new THREE.Group();
-      wheelGroup.position.set(32, 39, -18);
-      wheelGroup.rotation.y = Math.PI * 0.12;
-      const rim = new THREE.Mesh(
-        new THREE.TorusGeometry(16, 0.55, 10, 36),
-        new THREE.MeshBasicMaterial({ color: 0xffe6f0 })
-      );
-      const innerRim = new THREE.Mesh(
-        new THREE.TorusGeometry(11.5, 0.3, 8, 28),
-        new THREE.MeshBasicMaterial({ color: 0x76d6ff })
-      );
-      wheelGroup.add(rim, innerRim);
-      const spokeMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-      const cabColors = [0xff6b8b, 0xffd166, 0x4cc9f0, 0x80ed99, 0xc77dff];
-      for (let i = 0; i < 12; i++) {
-        const ang = (i / 12) * Math.PI * 2;
-        const spoke = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 32, 5), spokeMat);
-        spoke.rotation.z = ang;
-        wheelGroup.add(spoke);
-        const cab = new THREE.Mesh(
-          new THREE.BoxGeometry(1.7, 1.9, 1.5),
-          new THREE.MeshLambertMaterial({ color: cabColors[i % cabColors.length] })
-        );
-        cab.position.set(Math.cos(ang) * 16, Math.sin(ang) * 16, 0);
-        wheelGroup.add(cab);
-      }
-      // 摩天輪 A 字腳架
-      const legMat = new THREE.MeshLambertMaterial({ color: 0xd0d8de });
-      for (const lz of [-5, 5]) {
-        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.65, 22, 6), legMat);
-        leg.position.set(32, 28, -18 + lz * 0.7);
-        leg.rotation.x = lz > 0 ? -0.22 : 0.22;
-        root.add(leg);
-      }
-      root.add(wheelGroup);
-      animated.ferrisWheel = wheelGroup;
     }
 
     if (st.id === "C8") {
@@ -369,9 +330,7 @@ export function buildAllHeroStations(scene) {
   return {
     stationGroups,
     update(dt) {
-      if (animated.ferrisWheel) {
-        animated.ferrisWheel.rotation.z += dt * 0.22; // 摩天輪優雅緩慢旋轉
-      }
+      for (const fn of animated.updaters) fn(dt);
     },
   };
 }

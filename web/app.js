@@ -270,6 +270,15 @@ class LrtTop10Simulator {
     this.elStationGrid = document.getElementById("station-grid");
     this.dlgResult = document.getElementById("result-dialog");
 
+    // 手機版右下角單拇指圓弧推桿元素
+    this.elArcSvg = document.getElementById("thumb-arc-svg");
+    this.elArcHit = document.getElementById("thumb-arc-hit");
+    this.elArcFill = document.getElementById("arc-fill");
+    this.elArcKnob = document.getElementById("arc-knob");
+    this.elArcReadout = document.getElementById("arc-readout");
+    this.elBtnArcN = document.getElementById("btn-arc-n");
+    this.elBtnArcEb = document.getElementById("btn-arc-eb");
+
     this.leaves = Array.from({ length: 16 }, () => ({
       x: Math.random(),
       y: Math.random(),
@@ -530,6 +539,60 @@ class LrtTop10Simulator {
       this.showToast("已拉至緊急煞車 EB！", 1.8);
     });
 
+    // 手機版右下角「單拇指圓弧推桿」Pointer 觸控拖曳與點選（放開維持目前檔位）
+    if (this.elArcHit && this.elArcSvg) {
+      const applyArcPointer = (e) => {
+        const rect = this.elArcSvg.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return;
+        const sx = ((e.clientX - rect.left) / rect.width) * 210;
+        const sy = ((e.clientY - rect.top) / rect.height) * 210;
+        let deg = (Math.atan2(sy - 196, sx - 196) * 180) / Math.PI;
+        if (deg > 90) deg = -180;
+        else if (deg > -90) deg = -96;
+        const clamped = Math.max(-174, Math.min(-96, deg));
+        const t = (clamped - (-174)) / 78; // 0 = -100% 煞車, 0.5 = 0% N, 1 = +100% 加速
+        let val = Math.round((t * 2 - 1) * 100);
+        // 中央 N 空檔柔和磁吸定位（±7% 吸附至 0）
+        if (Math.abs(val) <= 7) val = 0;
+        this.setHandle(val, false);
+      };
+
+      let arcDragging = false;
+      this.elArcHit.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        this.audio.ensure();
+        arcDragging = true;
+        try { this.elArcHit.setPointerCapture(e.pointerId); } catch {}
+        applyArcPointer(e);
+      });
+      this.elArcHit.addEventListener("pointermove", (e) => {
+        if (!arcDragging) return;
+        e.preventDefault();
+        applyArcPointer(e);
+      });
+      const endDrag = (e) => {
+        if (!arcDragging) return;
+        arcDragging = false;
+        try { this.elArcHit.releasePointerCapture(e.pointerId); } catch {}
+      };
+      this.elArcHit.addEventListener("pointerup", endDrag);
+      this.elArcHit.addEventListener("pointercancel", endDrag);
+    }
+
+    if (this.elBtnArcN) {
+      this.elBtnArcN.addEventListener("click", () => {
+        this.audio.ensure();
+        this.setHandle(0);
+      });
+    }
+    if (this.elBtnArcEb) {
+      this.elBtnArcEb.addEventListener("click", () => {
+        this.audio.ensure();
+        this.setHandle(-125);
+        this.showToast("🚨 已按下緊急停 EB！", 1.8);
+      });
+    }
+
     document.getElementById("btn-skip-next").addEventListener("click", () => this.skipToNextStation());
 
     this.elBtnDirF.addEventListener("click", () => this.setDirection(1));
@@ -676,6 +739,47 @@ class LrtTop10Simulator {
       b.classList.remove("is-active");
     });
     if (closest) closest.classList.add("is-active");
+    this.syncThumbArcUi();
+  }
+
+  syncThumbArcUi() {
+    if (!this.elArcKnob || !this.elArcFill) return;
+    const v = this.handleVal;
+    const isEb = v <= -115;
+    const clampedV = Math.max(-100, Math.min(100, v));
+    const cx = 196;
+    const cy = 196;
+    const R = 136;
+    const toXY = (deg) => {
+      const rad = (deg * Math.PI) / 180;
+      return [cx + R * Math.cos(rad), cy + R * Math.sin(rad)];
+    };
+
+    const t = (clampedV + 100) / 200;
+    const deg = -174 + t * 78;
+    const [kx, ky] = toXY(deg);
+    this.elArcKnob.setAttribute("transform", `translate(${kx.toFixed(1)}, ${ky.toFixed(1)})`);
+
+    const ring = this.elArcKnob.querySelector("circle");
+    const col = isEb ? "#e5484d" : (v > 0 ? "#34d06f" : (v < 0 ? "#f4b429" : "#d8e6de"));
+    if (ring) ring.setAttribute("stroke", col);
+
+    // 從中央 N (-135°) 畫發光弧到目前角度
+    if (Math.abs(clampedV) < 2) {
+      this.elArcFill.setAttribute("d", "");
+    } else {
+      const [nx, ny] = toXY(-135);
+      const sweep = clampedV > 0 ? 1 : 0;
+      this.elArcFill.setAttribute("d", `M ${nx.toFixed(1)} ${ny.toFixed(1)} A ${R} ${R} 0 0 ${sweep} ${kx.toFixed(1)} ${ky.toFixed(1)}`);
+      this.elArcFill.setAttribute("stroke", col);
+    }
+
+    if (this.elArcReadout) {
+      this.elArcReadout.textContent = isEb ? "EB 急停" : (v === 0 ? "N 空檔" : (v > 0 ? `+${v}%` : `${v}%`));
+      this.elArcReadout.style.color = isEb ? "#ff8b8f" : (v > 0 ? "#8cf5b0" : (v < 0 ? "#ffd97d" : "#e6f7ec"));
+    }
+    if (this.elBtnArcN) this.elBtnArcN.classList.toggle("is-active", v === 0);
+    if (this.elBtnArcEb) this.elBtnArcEb.classList.toggle("is-active", isEb);
   }
 
   triggerBell() {

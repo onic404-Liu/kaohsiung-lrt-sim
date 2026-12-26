@@ -278,6 +278,40 @@
         <span class="attrib-long">個人非營利練習</span>
       </footer>
     </div>
+
+    <!-- 手機版專用：右下角「單拇指四分之一圓弧推桿」（↑加速 / N空檔 / ↓煞車 / 內側紅圓鈕 EB 緊急停） -->
+    <div id="thumb-arc" class="thumb-arc" role="group" aria-label="單手拇指加減速與緊急停圓弧推桿">
+      <svg id="thumb-arc-svg" class="thumb-arc-svg" viewBox="0 0 210 210" aria-hidden="true">
+        <!-- 外圈半透明底盤（僅覆蓋右下圓弧區） -->
+        <path d="M 196 196 L 196 18 A 178 178 0 0 0 18 196 Z" fill="rgba(11, 17, 24, 0.72)" stroke="rgba(255,255,255,0.14)" stroke-width="1.5"/>
+        <!-- 圓弧底軌（R=136，-174° 至 -96°） -->
+        <path id="arc-bg" d="M 60.7 181.8 A 136 136 0 0 1 181.8 60.7" fill="none" stroke="rgba(255,255,255,0.18)" stroke-width="24" stroke-linecap="round"/>
+        <!-- 動態進度弧（綠加速 / 橘煞車） -->
+        <path id="arc-fill" d="" fill="none" stroke="#34d06f" stroke-width="20" stroke-linecap="round"/>
+        <!-- 中央 N 空檔刻度線 -->
+        <line x1="88" y1="88" x2="112" y2="112" stroke="#ffffff" stroke-width="3" stroke-linecap="round"/>
+        <!-- 上方「↑ 加速」標示 -->
+        <text x="168" y="36" fill="#7cf0a7" font-size="13.5" font-weight="900" text-anchor="middle">↑ 加速</text>
+        <!-- 左下「↓ 煞車」標示 -->
+        <text x="34" y="186" fill="#ffcf6e" font-size="13" font-weight="900" text-anchor="middle">↓ 煞</text>
+        <!-- 寬大透明觸控感應弧帶（好拖不漏按） -->
+        <path id="thumb-arc-hit" d="M 60.7 181.8 A 136 136 0 0 1 181.8 60.7" fill="none" stroke="transparent" stroke-width="56" stroke-linecap="round" style="cursor:pointer;"/>
+        <!-- 拇指拖曳圓鈕 -->
+        <g id="arc-knob" transform="translate(99.8, 99.8)" pointer-events="none">
+          <circle r="17" fill="#13222b" stroke="#34d06f" stroke-width="3.5"/>
+          <circle r="6" fill="#ffffff"/>
+        </g>
+      </svg>
+      <!-- 可直接點擊一鍵回空檔的 N 標籤按鈕 -->
+      <button id="btn-arc-n" type="button" class="arc-n-btn" aria-label="切換空檔 N">N</button>
+      <!-- 即時檔位小膠囊 -->
+      <div id="arc-readout" class="arc-readout" aria-live="polite">N</div>
+      <!-- 內側右下圓角大紅緊急停 EB 按鈕 -->
+      <button id="btn-arc-eb" type="button" class="arc-eb-btn" aria-label="緊急停 EB">
+        <span>EB</span>
+        <small>急停</small>
+      </button>
+    </div>
   </main>
 
   <!-- 啟動載入遮罩 -->

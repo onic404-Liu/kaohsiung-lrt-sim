@@ -122,6 +122,12 @@ export function buildAllHeroStations(scene) {
       const signTex = makeStationSignTexture(st.id, st.name, st.tag);
       const c5Ctrl = buildDetailedC5DreamMall(root, st, signTex);
       animated.updaters.push(c5Ctrl.update);
+      root.traverse((obj) => {
+        if (obj.isMesh && obj.material && !obj.material.isMeshBasicMaterial) {
+          obj.castShadow = true;
+          obj.receiveShadow = true;
+        }
+      });
       scene.add(root);
       stationGroups.push(root);
       continue;
@@ -322,6 +328,14 @@ export function buildAllHeroStations(scene) {
         root.add(crown);
       }
     }
+
+    // 讓所有特色站台、雨遮、橋梁與地標都參與真實動態日照陰影
+    root.traverse((obj) => {
+      if (obj.isMesh && obj.material && !obj.material.isMeshBasicMaterial) {
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+      }
+    });
 
     scene.add(root);
     stationGroups.push(root);

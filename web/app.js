@@ -13,6 +13,7 @@ import {
 } from "./modules/route_top10.js";
 import { buildModularWorld } from "./modules/scenery.js";
 import { buildAllHeroStations } from "./modules/stations.js";
+import { createCityTraffic } from "./modules/traffic.js";
 
 // ---------- Fallbacks for older browsers ----------
 if (!("closedBy" in HTMLDialogElement.prototype)) {
@@ -353,23 +354,59 @@ class LrtTop10Simulator {
     this.renderer = new THREE.WebGLRenderer({ canvas: this.glCanvas, antialias: true, powerPreference: "high-performance" });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.toneMappingExposure = 1.02;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.FogExp2(0xd5e8f6, 0.0014);
+    this.scene.fog = new THREE.FogExp2(0xd6e5f2, 0.00115);
+
+    // 輕量程式化藍天環境反射貼圖（PMREM），讓玻璃、鋼軌與水面自然反光
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const envScene = new THREE.Scene();
+    envScene.background = new THREE.Color(0x9bc0dc);
+    const envTop = new THREE.Mesh(
+      new THREE.PlaneGeometry(40, 40),
+      new THREE.MeshBasicMaterial({ color: 0x3f7fb8, side: THREE.DoubleSide })
+    );
+    envTop.rotation.x = Math.PI / 2;
+    envTop.position.y = 10;
+    const envSun = new THREE.Mesh(
+      new THREE.SphereGeometry(2.4, 8, 8),
+      new THREE.MeshBasicMaterial({ color: 0xfff3d4 })
+    );
+    envSun.position.set(12, 14, 6);
+    envScene.add(envTop, envSun);
+    this.scene.environment = pmrem.fromScene(envScene, 0.04).texture;
+    pmrem.dispose();
 
     this.camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.3, 5200);
 
-    // 晴朗高雄日光照明（半球天空光改用中性暖灰地面反光，避免白橋底變成暗綠色）
-    const hemi = new THREE.HemisphereLight(0xf4f9ff, 0xc2c8c4, 1.18);
+    // 晴朗高雄日光照明 + 跟隨列車的動態陰影（PCFShadowMap，像素對齊防閃爍）
+    const hemi = new THREE.HemisphereLight(0xeef6ff, 0xadb5aa, 0.88);
     this.scene.add(hemi);
-    const sun = new THREE.DirectionalLight(0xfff6e5, 1.42);
-    sun.position.set(220, 340, 140);
-    this.scene.add(sun);
+    this.sunLight = new THREE.DirectionalLight(0xfff1d6, 1.85);
+    this.sunLight.position.set(90, 115, 55);
+    this.sunLight.castShadow = true;
+    const isCoarse = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
+    const shadowSize = isCoarse ? 1024 : 2048;
+    this.sunLight.shadow.mapSize.set(shadowSize, shadowSize);
+    this.sunLight.shadow.camera.near = 20;
+    this.sunLight.shadow.camera.far = 280;
+    const sHalf = 68;
+    this.sunLight.shadow.camera.left = -sHalf;
+    this.sunLight.shadow.camera.right = sHalf;
+    this.sunLight.shadow.camera.top = sHalf;
+    this.sunLight.shadow.camera.bottom = -sHalf;
+    this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.normalBias = 0.04;
+    this.scene.add(this.sunLight);
+    this.scene.add(this.sunLight.target);
 
-    // 建置模組化街景與 10 座特色地標站台
+    // 建置模組化街景、10 座特色地標站台與動態城市車流
     this.world = buildModularWorld(this.scene, this.signals);
     this.heroStations = buildAllHeroStations(this.scene);
+    this.traffic = createCityTraffic(this.scene);
 
     // 動態闖入 3D 黃色計程車
     this.taxiMesh = this.build3dTaxi();
@@ -1093,11 +1130,21 @@ class LrtTop10Simulator {
     this.camera.position.copy(eye);
     this.camera.lookAt(lookTarget);
 
-    // 讓天空球跟隨玩家，永遠不穿幫
+    // 讓天空球與太陽陰影相機跟隨列車（像素對齊避免陰影閃爍！）
     this.world.skyDome.position.copy(eye);
+    if (this.sunLight) {
+      const snap = 2.0;
+      const sx = Math.round(pose.pos.x / snap) * snap;
+      const sz = Math.round(pose.pos.z / snap) * snap;
+      this.sunLight.target.position.set(sx, pose.pos.y, sz);
+      this.sunLight.position.set(sx + 68, pose.pos.y + 92, sz + 44);
+      this.sunLight.target.updateMatrixWorld();
+    }
 
-    // 更新旋轉摩天輪等動畫地標
+    // 更新飄動雲層、流動水面、旋轉摩天輪與對向輕軌／車流
+    this.world.update(dt);
     this.heroStations.update(dt);
+    this.traffic.update(dt, this.s);
 
     this.renderer.render(this.scene, this.camera);
     this.drawFxAndArOverlay(dt);

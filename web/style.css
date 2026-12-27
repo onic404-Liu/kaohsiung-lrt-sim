@@ -1201,3 +1201,83 @@ dialog[open]::backdrop {
   .cam-btn { padding: 0.12rem 0.48rem; font-size: 0.68rem; }
   .seg-btn { font-size: 0.64rem; padding: 0.12rem 0.36rem; }
 }
+
+
+/* 開場發車設定畫面（順行 / 逆行 + 起始站選擇） */
+.boot-overlay.is-ready {
+  background: rgba(10, 18, 26, 0.52);
+  backdrop-filter: blur(5px);
+}
+.start-card {
+  inline-size: min(640px, 100%);
+  max-block-size: 92dvh;
+  display: flex;
+  flex-direction: column;
+  padding: 1.15rem 1.25rem;
+}
+.start-setup {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  margin-block-start: 0.65rem;
+  min-block-size: 0;
+  flex: 1 1 auto;
+}
+.start-setup[hidden] { display: none !important; }
+.dir-toggle-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.45rem;
+}
+.dlg-dir-row {
+  margin-block-start: 0.55rem;
+}
+.dir-toggle-btn {
+  min-block-size: max(var(--target-size), 38px);
+  padding: 0.35rem 0.6rem;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 800;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+.dir-toggle-btn:hover {
+  background: rgba(52, 208, 111, 0.18);
+  color: #fff;
+}
+.dir-toggle-btn.is-active {
+  background: var(--lrt-green);
+  border-color: #82ebb0;
+  color: #fff;
+}
+.start-station-grid {
+  max-block-size: 40dvh;
+  overflow-y: auto;
+  flex: 1 1 auto;
+  min-block-size: 0;
+}
+.start-drive-btn {
+  inline-size: 100%;
+  font-size: 0.96rem;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+@container stage (inline-size < 680px) {
+  .start-card { padding: 0.9rem; max-block-size: 94dvh; }
+  .start-card h1 { font-size: 1.15rem; margin: 0.35rem 0 0.2rem; }
+  .start-station-grid { max-block-size: 38dvh; }
+  .dir-toggle-btn { font-size: 0.74rem; padding: 0.28rem 0.4rem; }
+  .boot-hint { display: none; }
+}
+@media (max-height: 480px) and (orientation: landscape) {
+  .start-card { padding: 0.65rem 0.9rem; max-block-size: 94dvh; }
+  .start-card h1 { font-size: 1.05rem; margin: 0.25rem 0 0.15rem; }
+  .start-station-grid { max-block-size: 34dvh; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dir-toggle-btn { min-block-size: 32px; font-size: 0.74rem; }
+  .start-drive-btn { min-block-size: 34px; font-size: 0.86rem; }
+  .boot-hint { display: none; }
+}

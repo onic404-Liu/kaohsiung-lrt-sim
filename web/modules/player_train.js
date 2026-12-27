@@ -187,9 +187,10 @@ export function createPlayerTrain(scene) {
 
   return {
     root,
-    update(pose, accelMs2, cameraMode) {
-      root.position.copy(pose.pos);
-      root.rotation.y = pose.yaw;
+    update(pose, accelMs2, cameraMode, routeDir = 1) {
+      const trackOffset = routeDir === 1 ? 0 : -5.35;
+      root.position.copy(pose.pos).addScaledVector(pose.right, trackOffset);
+      root.rotation.y = routeDir === 1 ? pose.yaw : pose.yaw + Math.PI;
 
       // 依視角自動切換外殼／內裝顯示，避免擋住駕駛室或車廂鏡頭
       if (cameraMode === "top") {

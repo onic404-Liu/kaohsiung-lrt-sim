@@ -189,21 +189,28 @@ export function createCityTraffic(scene) {
         maxActiveTrams = 1;
       }
     },
-    update(dt, playerS) {
-      // 更新對向輕軌列車（對向軌道位於 -5.35m，與島式月台完全淨空不穿模！）
+    update(dt, playerS, routeDir = 1) {
+      // 更新對向輕軌列車（順行時對向位於 -5.35m 往 -s 駛來；逆行時對向位於 0m 往 +s 駛來）
+      const oncomingOffsetR = routeDir === 1 ? -5.35 : 0;
       oncomingTrams.forEach((tram, idx) => {
         const active = idx < maxActiveTrams;
         tram.mesh.visible = active;
         if (!active) return;
-        tram.s -= tram.speedMs * dt;
+        tram.s += (routeDir === 1 ? -1 : 1) * tram.speedMs * dt;
         // 如果離玩家太遠就循環到玩家前方 320~580m，確保行駛時常能看到交會！
-        if (tram.s < playerS - 180 || tram.s > playerS + 900 || tram.s < 20) {
-          tram.s = Math.min(TOTAL_LENGTH - 60, playerS + 320 + Math.random() * 260);
+        if (routeDir === 1) {
+          if (tram.s < playerS - 180 || tram.s > playerS + 900 || tram.s < 20) {
+            tram.s = Math.min(TOTAL_LENGTH - 60, playerS + 320 + Math.random() * 260);
+          }
+        } else {
+          if (tram.s > playerS + 180 || tram.s < playerS - 900 || tram.s > TOTAL_LENGTH - 20) {
+            tram.s = Math.max(60, playerS - (320 + Math.random() * 260));
+          }
         }
         const pose = getPoseAtS(tram.s);
-        const pos = pose.pos.clone().addScaledVector(pose.right, -5.35);
+        const pos = pose.pos.clone().addScaledVector(pose.right, oncomingOffsetR);
         tram.mesh.position.copy(pos);
-        tram.mesh.rotation.y = pose.yaw + Math.PI; // 朝反方向開來
+        tram.mesh.rotation.y = routeDir === 1 ? pose.yaw + Math.PI : pose.yaw; // 朝玩家反方向開來
       });
 
       // 更新左右馬路車流

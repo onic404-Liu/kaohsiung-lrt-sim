@@ -337,13 +337,23 @@
     </div>
   </main>
 
-  <!-- 啟動載入遮罩 -->
+  <!-- 啟動載入遮罩 / 開場發車設定畫面（順行 / 逆行 + 起始站） -->
   <div id="boot-overlay" class="boot-overlay" role="status" aria-live="polite">
-    <div class="boot-card">
+    <div class="boot-card start-card">
       <div class="badge-lrt big">十大熱門站精華線</div>
       <h1>高雄輕軌司機員模擬器</h1>
-      <p id="boot-status">正在建置 10 座高雄地標站台與模組化 3D 街景…</p>
-      <div class="boot-progress"><div id="boot-bar" class="boot-bar"></div></div>
+      <div id="boot-loading">
+        <p id="boot-status">正在建置 10 座高雄地標站台與模組化 3D 街景…</p>
+        <div class="boot-progress"><div id="boot-bar" class="boot-bar"></div></div>
+      </div>
+      <div id="start-setup" class="start-setup" hidden>
+        <div class="dir-toggle-row" role="group" aria-label="選擇行駛方向">
+          <button id="start-dir-cw" type="button" class="dir-toggle-btn is-active" data-dir="1" aria-pressed="true">↻ 順行（C3 ➔ C27）</button>
+          <button id="start-dir-ccw" type="button" class="dir-toggle-btn" data-dir="-1" aria-pressed="false">↺ 逆行（C27 ➔ C3）</button>
+        </div>
+        <div id="start-station-grid" class="station-grid start-station-grid" role="list"></div>
+        <button id="btn-start-drive" type="button" class="dlg-btn primary start-drive-btn">🚆 開始發車</button>
+      </div>
       <p class="boot-hint">桌機：<kbd>A</kbd>/<kbd>D</kbd> 切換檔位 · <kbd>W</kbd>/<kbd>S</kbd> 與滾輪 ±5%（按住 Shift ±1%）· <kbd>X</kbd> 惰行 · <kbd>E</kbd> 急煞 · <kbd>Space</kbd> 警鈴</p>
     </div>
   </div>
@@ -354,6 +364,10 @@
       <div class="result-badge-row">
         <span class="badge-lrt">自由跳站</span>
         <button id="btn-skip-next" type="button" class="chip-btn is-accent">⏭ 直接跳至下一站</button>
+      </div>
+      <div class="dir-toggle-row dlg-dir-row" role="group" aria-label="切換行駛方向">
+        <button id="dlg-dir-cw" type="button" class="dir-toggle-btn is-active" data-dir="1" aria-pressed="true">↻ 順行（C3 ➔ C27）</button>
+        <button id="dlg-dir-ccw" type="button" class="dir-toggle-btn" data-dir="-1" aria-pressed="false">↺ 逆行（C27 ➔ C3）</button>
       </div>
       <h1 id="station-dlg-title">選擇發車站點（可跳過任意車站）</h1>
       <p class="result-tip">點選任一車站即可立即切到該站月台發車，自由體驗摩天輪、愛河灣高架橋、大港橋、龍貓隧道或樹洞月台！</p>

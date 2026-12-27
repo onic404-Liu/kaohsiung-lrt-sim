@@ -164,6 +164,9 @@ class LrtTop10Simulator {
     this.audio = new LrtAudio();
 
     // 10 站狀態管理
+    this.routeDir = 1;          // 1 = 順行（C3 ➔ C27，0m 軌） | -1 = 逆行（C27 ➔ C3，-5.35m 軌）
+    this.selectedStartIdx = 0;  // 開場選單預選起始站索引
+    this.gameStarted = false;   // 是否已從開場發車設定畫面按下「開始發車」
     this.currentStationIdx = 0; // 起點站索引（0 = C3 前鎮之星）
     this.targetStationIdx = 1;  // 下一目標停靠站索引（1 = C5 夢時代）
     this.clearedGrades = new Map(); // stationIdx -> "S"|"A"|"B"|"C"|"D"
@@ -226,6 +229,10 @@ class LrtTop10Simulator {
     this.elZone = document.getElementById("hud-zone");
     this.elLoadPill = document.getElementById("load-pill");
     this.elBoot = document.getElementById("boot-overlay");
+    this.elBootLoading = document.getElementById("boot-loading");
+    this.elStartSetup = document.getElementById("start-setup");
+    this.elStartStationGrid = document.getElementById("start-station-grid");
+    this.elBtnStartDrive = document.getElementById("btn-start-drive");
     this.elBootStatus = document.getElementById("boot-status");
     this.elBootBar = document.getElementById("boot-bar");
     this.elSpeed = document.getElementById("hud-speed");
@@ -554,21 +561,113 @@ class LrtTop10Simulator {
     this.fxCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
+  // ---------- 雙向軌道座標與號誌輔助 ----------
+  getTrackPose(sRaw) {
+    const base = getPoseAtS(sRaw);
+    if (this.routeDir === 1) return base;
+    // 逆行：切換至 -5.35m 對向正線軌道，並將切線、右向量與朝向翻轉 180°
+    return {
+      pos: base.pos.clone().addScaledVector(base.right, -5.35),
+      tangent: base.tangent.clone().negate(),
+      right: base.right.clone().negate(),
+      up: base.up.clone(),
+      yaw: base.yaw + Math.PI,
+      s: base.s,
+    };
+  }
+
+  getSignalStopS(sig) {
+    return this.routeDir === 1 ? sig.stopS : sig.sEnd;
+  }
+
   bootstrap() {
     this.elBootBar.style.inlineSize = "100%";
     this.elBootStatus.textContent = "10 座特色站台與 5.32 km 路線已就緒！";
     this.jumpToStation(0, false);
-    setTimeout(() => {
-      this.elBoot.classList.add("is-hidden");
-    }, 320);
+    this.renderStartStationMenu();
+    this.syncRouteDirUi();
+    if (this.elBootLoading) this.elBootLoading.hidden = true;
+    if (this.elStartSetup) this.elStartSetup.hidden = false;
+    this.elBoot.classList.add("is-ready");
     this.lastTs = performance.now();
     requestAnimationFrame((ts) => this.loop(ts));
+  }
+
+  setRouteDir(dir, fromStart = false) {
+    const nextDir = dir === -1 ? -1 : 1;
+    this.routeDir = nextDir;
+    this.syncRouteDirUi();
+    this.renderStartStationMenu();
+    this.buildStationMenu();
+
+    if (fromStart) {
+      this.selectedStartIdx = nextDir === 1 ? 0 : STATIONS.length - 1;
+      this.renderStartStationMenu();
+      this.jumpToStation(this.selectedStartIdx, false);
+    } else {
+      this.jumpToStation(this.currentStationIdx, true);
+    }
+  }
+
+  syncRouteDirUi() {
+    const ids = [
+      ["start-dir-cw", 1],
+      ["start-dir-ccw", -1],
+      ["dlg-dir-cw", 1],
+      ["dlg-dir-ccw", -1],
+    ];
+    for (const [id, d] of ids) {
+      const btn = document.getElementById(id);
+      if (!btn) continue;
+      const active = this.routeDir === d;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    }
+  }
+
+  getOrderedStationIndices() {
+    const indices = STATIONS.map((_, i) => i);
+    return this.routeDir === 1 ? indices : indices.reverse();
+  }
+
+  renderStartStationMenu() {
+    if (!this.elStartStationGrid) return;
+    this.elStartStationGrid.innerHTML = "";
+    const order = this.getOrderedStationIndices();
+    order.forEach((idx, pos) => {
+      const st = STATIONS[idx];
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "station-card-btn";
+      btn.classList.toggle("is-current", idx === this.selectedStartIdx);
+      btn.dataset.idx = String(idx);
+      const isEnd = pos === order.length - 1;
+      btn.innerHTML = `
+        <span class="badge-lrt">${st.id}</span>
+        <div class="station-card-meta">
+          <strong>${st.name}${isEnd ? "（終點）" : ""}</strong>
+          <span>${st.tag}</span>
+        </div>
+      `;
+      btn.addEventListener("click", () => {
+        this.audio.ensure();
+        this.audio.playClick();
+        this.selectedStartIdx = idx;
+        this.elStartStationGrid.querySelectorAll(".station-card-btn").forEach((c) => {
+          c.classList.toggle("is-current", Number(c.dataset.idx) === idx);
+        });
+        this.jumpToStation(idx, false);
+      });
+      this.elStartStationGrid.appendChild(btn);
+    });
   }
 
   // ---------- 自由選站 / 跳站選單 ----------
   buildStationMenu() {
     this.elStationGrid.innerHTML = "";
-    STATIONS.forEach((st, idx) => {
+    const order = this.getOrderedStationIndices();
+    order.forEach((idx) => {
+      const st = STATIONS[idx];
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "station-card-btn";
@@ -608,16 +707,17 @@ class LrtTop10Simulator {
 
   jumpToStation(idx, announce = true) {
     const safeIdx = Math.max(0, Math.min(STATIONS.length - 1, idx));
-    this.currentStationIdx = safeIdx;
-    this.targetStationIdx = Math.min(STATIONS.length - 1, safeIdx + 1);
     const st = STATIONS[safeIdx];
+    const isEnd = (this.routeDir === 1 && safeIdx === STATIONS.length - 1) || (this.routeDir === -1 && safeIdx === 0);
+    this.currentStationIdx = safeIdx;
 
-    // 若跳到最後一站 C27，停在進站前 160m 讓玩家體驗進樹洞月台！
-    if (safeIdx === STATIONS.length - 1) {
-      this.s = st.s - 180;
+    if (isEnd) {
+      // 若跳到該方向終點站，停在進站前 180m 讓玩家體驗進站！
+      this.s = st.s - 180 * this.routeDir;
       this.targetStationIdx = safeIdx;
     } else {
-      this.s = st.s + 2.0;
+      this.s = st.s + 2.0 * this.routeDir;
+      this.targetStationIdx = safeIdx + this.routeDir;
     }
 
     this.speed = 0;
@@ -631,12 +731,14 @@ class LrtTop10Simulator {
     this.arrivalTimer = 0;
     this.stationSettled = false;
     this.overshootWarned = false;
+    this.bufferWarned = false;
     this.hazard.active = false;
     this.taxiMesh.visible = false;
 
     // 重置前方路口的號誌狀態
     for (const sig of this.signals) {
-      if (sig.stopS >= this.s - 5) {
+      const dist = (this.getSignalStopS(sig) - this.s) * this.routeDir;
+      if (dist >= -5) {
         sig.passed = false;
         sig.belled = false;
         sig.callTriggered = false;
@@ -651,13 +753,14 @@ class LrtTop10Simulator {
     this.syncReverserUi();
     if (announce) {
       this.audio.playBell();
+      const dirText = this.routeDir === 1 ? "順行" : "逆行";
       const target = STATIONS[this.targetStationIdx];
-      this.showToast(`🚉 已切換至 ${st.id} ${st.name}（目標 ➔ ${target.id} ${target.name}）`, 3.2);
+      this.showToast(`🚉 ${dirText}・已切換至 ${st.id} ${st.name}（目標 ➔ ${target.id} ${target.name}）`, 3.2);
     }
   }
 
   skipToNextStation() {
-    const nextIdx = (this.currentStationIdx + 1) % STATIONS.length;
+    const nextIdx = (this.currentStationIdx + this.routeDir + STATIONS.length) % STATIONS.length;
     this.jumpToStation(nextIdx, true);
     if (this.dlgStation.open) this.dlgStation.close();
   }
@@ -665,12 +768,16 @@ class LrtTop10Simulator {
   updateRouteHud() {
     const cur = STATIONS[this.currentStationIdx];
     const tgt = STATIONS[this.targetStationIdx];
+    const dirLabel = this.routeDir === 1 ? "順行" : "逆行";
+    const stepNo = this.routeDir === 1
+      ? this.currentStationIdx + 1
+      : STATIONS.length - this.currentStationIdx;
     if (this.currentStationIdx === this.targetStationIdx) {
-      this.elRoute.textContent = `進站 ➔ ${tgt.id} ${tgt.name}`;
+      this.elRoute.textContent = `${dirLabel} · 進站 ➔ ${tgt.id} ${tgt.name}`;
     } else {
-      this.elRoute.textContent = `${cur.id} ${cur.name} ➔ ${tgt.id} ${tgt.name}`;
+      this.elRoute.textContent = `${dirLabel} · ${cur.id} ${cur.name} ➔ ${tgt.id} ${tgt.name}`;
     }
-    this.elLoadPill.textContent = `第 ${this.currentStationIdx + 1} / ${STATIONS.length} 站`;
+    this.elLoadPill.textContent = `第 ${stepNo} / ${STATIONS.length} 站`;
     if (this.elStopPanelTitle) this.elStopPanelTitle.textContent = `${tgt.id} ${tgt.name} 停止線對位`;
     if (this.elCctvLabel) this.elCctvLabel.textContent = `${tgt.id} 月台`;
   }
@@ -755,6 +862,31 @@ class LrtTop10Simulator {
     }
 
     document.getElementById("btn-skip-next").addEventListener("click", () => this.skipToNextStation());
+
+    // 開場發車設定：順行 / 逆行 + 開始發車
+    for (const [id, dir, fromStart] of [
+      ["start-dir-cw", 1, true],
+      ["start-dir-ccw", -1, true],
+      ["dlg-dir-cw", 1, false],
+      ["dlg-dir-ccw", -1, false],
+    ]) {
+      const btn = document.getElementById(id);
+      if (btn) {
+        btn.addEventListener("click", () => {
+          this.audio.ensure();
+          this.audio.playClick();
+          this.setRouteDir(dir, fromStart);
+        });
+      }
+    }
+    if (this.elBtnStartDrive) {
+      this.elBtnStartDrive.addEventListener("click", () => {
+        this.audio.ensure();
+        this.gameStarted = true;
+        this.elBoot.classList.add("is-hidden");
+        this.jumpToStation(this.selectedStartIdx, true);
+      });
+    }
 
     // 6 視角切換按鈕
     document.querySelectorAll("#cam-bar .cam-btn").forEach((btn) => {
@@ -886,9 +1018,12 @@ class LrtTop10Simulator {
       } else if (val === "restart") {
         this.jumpToStation(this.currentStationIdx, true);
       } else if (val === "continue") {
-        if (this.targetStationIdx < STATIONS.length - 1) {
+        const hasNext = this.routeDir === 1
+          ? this.targetStationIdx < STATIONS.length - 1
+          : this.targetStationIdx > 0;
+        if (hasNext) {
           this.currentStationIdx = this.targetStationIdx;
-          this.targetStationIdx = this.currentStationIdx + 1;
+          this.targetStationIdx = this.currentStationIdx + this.routeDir;
           this.segmentElapsed = 0;
           this.stationSettled = false;
           this.overshootWarned = false;
@@ -1053,8 +1188,9 @@ class LrtTop10Simulator {
   updateSignals(dt) {
     const blink = Math.floor(performance.now() / 420) % 2 === 0;
     for (const sig of this.signals) {
-      const dist = sig.stopS - this.s;
-      if (!sig.passed && this.s > sig.stopS + 3.0) {
+      const stopS = this.getSignalStopS(sig);
+      const dist = (stopS - this.s) * this.routeDir;
+      if (!sig.passed && dist < -3.0) {
         sig.passed = true;
         if (!this.testMode && (sig.state === "stop_bar" || sig.state === "confirm_flash")) {
           this.triggerSeriousWarning("闖越橫線紅燈", `於 ${sig.name} 未停等號誌`);
@@ -1094,8 +1230,15 @@ class LrtTop10Simulator {
   }
 
   getNextSignal() {
-    for (const sig of this.signals) {
-      if (sig.stopS >= this.s - 2.0) return sig;
+    if (this.routeDir === 1) {
+      for (const sig of this.signals) {
+        if (this.getSignalStopS(sig) >= this.s - 2.0) return sig;
+      }
+    } else {
+      for (let i = this.signals.length - 1; i >= 0; i--) {
+        const sig = this.signals[i];
+        if (this.getSignalStopS(sig) <= this.s + 2.0) return sig;
+      }
     }
     return null;
   }
@@ -1111,7 +1254,7 @@ class LrtTop10Simulator {
     if (!this.hazard.active) {
       for (const sig of this.signals) {
         if (!sig.hasHazard || this.hazard.triggeredCrossings.has(sig.name)) continue;
-        const dist = sig.stopS - this.s;
+        const dist = (this.getSignalStopS(sig) - this.s) * this.routeDir;
         if (dist < 62 && dist > 18 && this.speed > 4.2 && this.direction === 1) {
           this.hazard.active = true;
           this.hazard.crossingS = (sig.stopS + sig.sEnd) * 0.5;
@@ -1147,36 +1290,54 @@ class LrtTop10Simulator {
     }
   }
 
-  // ---------- 主物理迴圈（Citadis 305 + 邊界止衝擋修復 + 測試漫遊倍速） ----------
+  // ---------- 主物理迴圈（Citadis 305 + 雙向順逆行 + 邊界止衝擋修復 + 測試漫遊倍速） ----------
   stepPhysics(dt) {
-    if (this.dlgResult.open || this.dlgStation.open) {
+    if (!this.gameStarted || this.dlgResult.open || this.dlgStation.open) {
       this.audio.updateMotor(0);
       return;
     }
 
-    // 測試漫遊模式：自動以 1×/2×/3× 倍速一路往前巡航全線，無干擾看遍 10 站！
+    // 測試漫遊模式：自動以 1×/2×/3× 倍速沿順行／逆行巡航全線，無干擾看遍 10 站！
     if (this.testMode) {
       const cruiseMs = (42 / 3.6) * this.testSpeedMul;
       this.direction = 1;
       this.speed += (cruiseMs - this.speed) * Math.min(1, dt * 4.0);
       this.accel = 0;
       this.jerk = 0;
-      this.s += this.speed * dt;
-      if (this.s >= TOTAL_LENGTH - 12) {
-        this.s = STATIONS[0].s + 2.0; // 開完自動循環回 C3 前鎮之星
+      this.s += this.routeDir * this.speed * dt;
+      if (this.routeDir === 1 && this.s >= TOTAL_LENGTH - 12) {
+        this.s = STATIONS[0].s + 2.0; // 順行完循環回 C3 前鎮之星
         this.currentStationIdx = 0;
         this.targetStationIdx = 1;
-        this.showToast("🔄 已完成全線 10 站巡航，循環回到 C3 前鎮之星", 2.4);
+        this.showToast("🔄 已完成順行 10 站巡航，循環回到 C3 前鎮之星", 2.4);
+      } else if (this.routeDir === -1 && this.s <= 12) {
+        this.s = STATIONS[STATIONS.length - 1].s - 2.0; // 逆行完循環回 C27 灣仔內
+        this.currentStationIdx = STATIONS.length - 1;
+        this.targetStationIdx = STATIONS.length - 2;
+        this.showToast("🔄 已完成逆行 10 站巡航，循環回到 C27 灣仔內", 2.4);
       }
       // 自動更新目前經過的車站區段標題
-      for (let i = STATIONS.length - 1; i >= 0; i--) {
-        if (this.s >= STATIONS[i].s - 20) {
-          if (this.currentStationIdx !== i) {
-            this.currentStationIdx = i;
-            this.targetStationIdx = Math.min(STATIONS.length - 1, i + 1);
-            this.updateRouteHud();
+      if (this.routeDir === 1) {
+        for (let i = STATIONS.length - 1; i >= 0; i--) {
+          if (this.s >= STATIONS[i].s - 20) {
+            if (this.currentStationIdx !== i) {
+              this.currentStationIdx = i;
+              this.targetStationIdx = Math.min(STATIONS.length - 1, i + 1);
+              this.updateRouteHud();
+            }
+            break;
           }
-          break;
+        }
+      } else {
+        for (let i = 0; i < STATIONS.length; i++) {
+          if (this.s <= STATIONS[i].s + 20) {
+            if (this.currentStationIdx !== i) {
+              this.currentStationIdx = i;
+              this.targetStationIdx = Math.max(0, i - 1);
+              this.updateRouteHud();
+            }
+            break;
+          }
         }
       }
       this.comfort = 100;
@@ -1224,11 +1385,12 @@ class LrtTop10Simulator {
       this.accel = 0;
     }
 
-    const nextS = this.s + this.direction * this.speed * dt;
+    const moveDir = this.routeDir * this.direction;
+    const nextS = this.s + moveDir * this.speed * dt;
     const minS = 4.0;
     const maxS = TOTAL_LENGTH - 8.0;
-    if (nextS <= minS && this.direction === -1) {
-      // 抵達起點緩衝止衝擋：立刻歸零速度、加速度與推桿，不再出現假速度 5 km/h！
+    if (nextS <= minS && moveDir === -1) {
+      // 抵達路線起點端（C3 側）緩衝止衝擋：立刻歸零速度、加速度與推桿
       this.s = minS;
       this.speed = 0;
       this.accel = 0;
@@ -1237,9 +1399,14 @@ class LrtTop10Simulator {
       if (!this.bufferWarned) {
         this.bufferWarned = true;
         this.audio.playWarnBeep();
-        this.showToast("🛑 已抵達起點緩衝止衝擋，請切回【F 前進檔】", 3.0);
+        this.showToast(
+          this.routeDir === 1
+            ? "🛑 已抵達起點緩衝止衝擋，請切回【F 前進檔】"
+            : "🛑 已抵達終點緩衝止衝擋，請重來或切【R 退】",
+          3.0
+        );
       }
-    } else if (nextS >= maxS && this.direction === 1) {
+    } else if (nextS >= maxS && moveDir === 1) {
       this.s = maxS;
       this.speed = 0;
       this.accel = 0;
@@ -1248,7 +1415,12 @@ class LrtTop10Simulator {
       if (!this.bufferWarned) {
         this.bufferWarned = true;
         this.audio.playWarnBeep();
-        this.showToast("🛑 已抵達終點緩衝止衝擋，請重來或切【R 退】", 3.0);
+        this.showToast(
+          this.routeDir === 1
+            ? "🛑 已抵達終點緩衝止衝擋，請重來或切【R 退】"
+            : "🛑 已抵達起點緩衝止衝擋，請切回【F 前進檔】",
+          3.0
+        );
       }
     } else {
       this.s = nextS;
@@ -1282,7 +1454,7 @@ class LrtTop10Simulator {
 
     // 進站對位與到站停妥判定
     const tgt = STATIONS[this.targetStationIdx];
-    const remM = tgt.s - this.s;
+    const remM = (tgt.s - this.s) * this.routeDir;
 
     if (remM < -10.0 && !this.overshootWarned && !this.stationSettled && this.speed > 0.5) {
       this.overshootWarned = true;
@@ -1341,26 +1513,30 @@ class LrtTop10Simulator {
 
     const btnNext = document.getElementById("res-btn-next");
     const tip = document.getElementById("res-tip");
-    if (this.targetStationIdx < STATIONS.length - 1) {
-      const nxt = STATIONS[this.targetStationIdx + 1];
+    const hasNext = this.routeDir === 1
+      ? this.targetStationIdx < STATIONS.length - 1
+      : this.targetStationIdx > 0;
+    if (hasNext) {
+      const nxt = STATIONS[this.targetStationIdx + this.routeDir];
       btnNext.textContent = `繼續前往 ${nxt.id} ${nxt.name} ➔`;
       tip.textContent = `下一站「${nxt.id} ${nxt.name}」特色：${nxt.desc}`;
     } else {
-      btnNext.textContent = "滑入 C27 樹洞月台欣賞 ➔";
-      tip.textContent = "🎉 恭喜完成高雄輕軌十大超人氣車站終點！可繼續滑進雨豆樹洞，或點「跳過幾站／選站」重遊任一地標！";
+      btnNext.textContent = this.routeDir === 1 ? "滑入 C27 樹洞月台欣賞 ➔" : "繼續欣賞 C3 前鎮之星 ➔";
+      tip.textContent = "🎉 恭喜完成高雄輕軌十大超人氣車站終點！可繼續前進欣賞，或點「跳過幾站／選站」切換方向重遊任一地標！";
     }
     this.dlgResult.showModal();
   }
 
-  // ---------- 3D 攝影機（6 種視角）、2D AR 號誌框與 HUD 更新 ----------
+  // ---------- 3D 攝影機（6 種視角，支援順行／逆行）、2D AR 號誌框與 HUD 更新 ----------
   updateCameraAndRender(dt) {
-    const pose = getPoseAtS(this.s);
+    const pose = this.getTrackPose(this.s);
     const eye = pose.pos.clone();
     const lookTarget = pose.pos.clone();
 
     if (this.cameraMode === "front") {
       eye.y += 2.15 + this.camShake;
-      const ahead = getPoseAtS(Math.min(TOTAL_LENGTH, this.s + 22));
+      const aheadS = Math.max(0, Math.min(TOTAL_LENGTH, this.s + 22 * this.routeDir));
+      const ahead = this.getTrackPose(aheadS);
       lookTarget.copy(ahead.pos);
       lookTarget.y += 1.65 + this.camPitch * 0.28;
     } else if (this.cameraMode === "left") {
@@ -1382,7 +1558,8 @@ class LrtTop10Simulator {
     } else if (this.cameraMode === "back") {
       // 往後回望剛離開的軌道與車站
       eye.y += 2.3 + this.camShake;
-      const behind = getPoseAtS(Math.max(0, this.s - 22));
+      const behindS = Math.max(0, Math.min(TOTAL_LENGTH, this.s - 22 * this.routeDir));
+      const behind = this.getTrackPose(behindS);
       lookTarget.copy(behind.pos);
       lookTarget.y += 1.8;
     } else if (this.cameraMode === "cabin") {
@@ -1396,9 +1573,9 @@ class LrtTop10Simulator {
     this.camera.position.copy(eye);
     this.camera.lookAt(lookTarget);
 
-    // 更新玩家 3D 列車外觀／內裝顯示與 8 位乘客慣性傾斜
+    // 更新玩家 3D 列車外觀／內裝顯示與 8 位乘客慣性傾斜（使用原始 pose + routeDir 定位雙軌）
     if (this.playerTrain) {
-      this.playerTrain.update(pose, this.accel, this.cameraMode);
+      this.playerTrain.update(getPoseAtS(this.s), this.accel, this.cameraMode, this.routeDir);
     }
 
     // 讓天空球與太陽陰影相機跟隨列車（像素對齊避免陰影閃爍！）
@@ -1415,7 +1592,7 @@ class LrtTop10Simulator {
     // 更新飄動雲層、流動水面、旋轉摩天輪與對向輕軌／車流
     this.world.update(dt);
     this.heroStations.update(dt);
-    this.traffic.update(dt, this.s);
+    this.traffic.update(dt, this.s, this.routeDir);
 
     this.renderer.render(this.scene, this.camera);
     this.drawFxAndArOverlay(dt);
@@ -1458,7 +1635,7 @@ class LrtTop10Simulator {
     const safeBottomY = dockRect ? dockRect.top - 18 : h - 160;
 
     if (nextSig) {
-      const dist = nextSig.stopS - this.s;
+      const dist = (this.getSignalStopS(nextSig) - this.s) * this.routeDir;
       if (dist > 1.5 && dist < 110) {
         const sigItem = this.world.signalMeshes.find((m) => m.sig === nextSig);
         if (sigItem) {
@@ -1483,9 +1660,9 @@ class LrtTop10Simulator {
 
     // 4. 目標車站停止線 AR 距離標示
     const tgt = STATIONS[this.targetStationIdx];
-    const remM = tgt.s - this.s;
+    const remM = (tgt.s - this.s) * this.routeDir;
     if (remM > 1.0 && remM < 130) {
-      const pStop = getPoseAtS(tgt.s);
+      const pStop = this.getTrackPose(tgt.s);
       const pL = proj(pStop.pos.clone().addScaledVector(pStop.right, -1.2).add(new THREE.Vector3(0, 0.15, 0)));
       const pR = proj(pStop.pos.clone().addScaledVector(pStop.right, 1.2).add(new THREE.Vector3(0, 0.15, 0)));
       if (pL && pR) {
@@ -1519,7 +1696,7 @@ class LrtTop10Simulator {
     const speedKmh = this.speed * 3.6;
     const limitKmh = getSpeedLimitAtS(this.s, this.signals);
     const tgt = STATIONS[this.targetStationIdx];
-    const remM = tgt.s - this.s;
+    const remM = (tgt.s - this.s) * this.routeDir;
 
     this.elSpeed.textContent = String(Math.round(speedKmh));
     this.elLimit.textContent = `限速 ${limitKmh}`;
@@ -1564,7 +1741,7 @@ class LrtTop10Simulator {
     const nextSig = this.getNextSignal();
     const blink = Math.floor(performance.now() / 420) % 2 === 0;
     if (nextSig) {
-      const sd = nextSig.stopS - this.s;
+      const sd = (this.getSignalStopS(nextSig) - this.s) * this.routeDir;
       this.elSigBox.hidden = false;
       this.elSigName.textContent = nextSig.name;
       this.elSigDist.textContent = sd >= 0 ? `距停止線 ${sd.toFixed(1)} m` : "通過路口中";
@@ -1596,12 +1773,12 @@ class LrtTop10Simulator {
         this.elCwIcon.textContent = "⚠";
         this.elCwTitle.textContent = "超速警告";
         this.elCwSub.textContent = `目前 ${Math.round(speedKmh)} km/h ／ 限速 ${limitKmh}（容許 ${limitKmh + 5}）`;
-      } else if (nextSig && (nextSig.state === "stop_bar" || nextSig.state === "confirm_flash") && nextSig.stopS - this.s < 42 && this.speed > 2.5) {
+      } else if (nextSig && (nextSig.state === "stop_bar" || nextSig.state === "confirm_flash") && (this.getSignalStopS(nextSig) - this.s) * this.routeDir < 42 && this.speed > 2.5) {
         cwShow = true;
         this.elCenterWarn.classList.add("is-amber");
         this.elCwIcon.textContent = "🛑";
         this.elCwTitle.textContent = `前方 ${nextSig.name} 橫線停止`;
-        this.elCwSub.textContent = `距停止線 ${(nextSig.stopS - this.s).toFixed(1)} m，請減速停等`;
+        this.elCwSub.textContent = `距停止線 ${((this.getSignalStopS(nextSig) - this.s) * this.routeDir).toFixed(1)} m，請減速停等`;
       }
     }
     this.elCenterWarn.hidden = !cwShow;

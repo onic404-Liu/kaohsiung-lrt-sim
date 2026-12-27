@@ -17,40 +17,52 @@ function finalizeTex(canvas, repeatX = 1, repeatY = 1, isColor = true) {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeatX, repeatY);
-  tex.anisotropy = 4;
+  tex.anisotropy = 8;
   if (isColor) tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
-// 1. 自然高雄草皮軌道貼圖（降低螢光感，加入草叢細紋、修剪條紋與些微乾草）
+// 1. 高解析自然高雄草皮軌道貼圖（1024×1024 細緻草葉噪點、修剪條紋與泥土點綴，避免近景馬賽克）
 export function makeGrassTrackTexture() {
   const rand = mulberry32(101);
   const c = document.createElement("canvas");
-  c.width = 512;
-  c.height = 512;
+  c.width = 1024;
+  c.height = 1024;
   const ctx = c.getContext("2d");
 
-  ctx.fillStyle = "#5c824e";
-  ctx.fillRect(0, 0, 512, 512);
+  ctx.fillStyle = "#5f8a4c";
+  ctx.fillRect(0, 0, 1024, 1024);
 
   // 柔和修剪色帶
-  for (let x = 0; x < 512; x += 64) {
-    ctx.fillStyle = x % 128 === 0 ? "rgba(255,255,235,0.045)" : "rgba(20,38,18,0.055)";
-    ctx.fillRect(x, 0, 64, 512);
+  for (let x = 0; x < 1024; x += 128) {
+    ctx.fillStyle = x % 256 === 0 ? "rgba(255,255,232,0.05)" : "rgba(22,42,18,0.06)";
+    ctx.fillRect(x, 0, 128, 1024);
   }
 
-  // 細密草叢斑點
-  for (let i = 0; i < 6500; i++) {
-    const x = rand() * 512;
-    const y = rand() * 512;
+  // 細微有機底噪斑塊（減少重複感）
+  for (let i = 0; i < 900; i++) {
+    const x = rand() * 1024;
+    const y = rand() * 1024;
+    const r = 10 + rand() * 28;
+    ctx.fillStyle = rand() > 0.5 ? "rgba(116,154,78,0.09)" : "rgba(56,88,44,0.09)";
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 超密細草葉筆觸
+  for (let i = 0; i < 28000; i++) {
+    const x = rand() * 1024;
+    const y = rand() * 1024;
     const r = rand();
-    if (r < 0.45) ctx.fillStyle = "rgba(116, 148, 86, 0.28)";
-    else if (r < 0.85) ctx.fillStyle = "rgba(62, 92, 50, 0.28)";
-    else ctx.fillStyle = "rgba(156, 152, 98, 0.22)";
-    ctx.fillRect(x, y, 2 + rand() * 3, 4 + rand() * 5);
+    if (r < 0.42) ctx.fillStyle = "rgba(128, 168, 86, 0.34)";
+    else if (r < 0.80) ctx.fillStyle = "rgba(58, 92, 46, 0.32)";
+    else if (r < 0.94) ctx.fillStyle = "rgba(162, 158, 96, 0.24)";
+    else ctx.fillStyle = "rgba(110, 96, 72, 0.20)";
+    ctx.fillRect(x, y, 1.4 + rand() * 1.8, 3.5 + rand() * 6.5);
   }
 
-  return finalizeTex(c, 1, 1, true);
+  return finalizeTex(c, 2, 2, true);
 }
 
 // 2. 柏油車道貼圖（顆粒噪音、磨損車轍痕、兩側白邊與虛線）

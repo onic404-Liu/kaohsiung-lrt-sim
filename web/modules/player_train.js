@@ -3,6 +3,7 @@
 // - 內裝：第 1 節車廂配備地板、座椅、扶手欄杆、8 支吊環與 8 位會隨慣性前後搖晃的 3D 乘客！
 
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js";
+import { loadCitadis305Template, cloneCitadis305 } from "./tram_loader.js";
 
 export function createPlayerTrain(scene) {
   const root = new THREE.Group();
@@ -24,51 +25,17 @@ export function createPlayerTrain(scene) {
   const matTail = new THREE.MeshBasicMaterial({ color: 0xff3b30 });
   const matRoofAc = new THREE.MeshLambertMaterial({ color: 0xd9e0e3 });
 
-  // ---------- 1. 三節編組外觀（供俯視視角） ----------
-  const cars = [
-    { z: 4.4, len: 8.6 },
-    { z: 13.5, len: 7.4 },
-    { z: 22.6, len: 8.6 },
-  ];
-  for (const c of cars) {
-    const body = new THREE.Mesh(new THREE.BoxGeometry(2.58, 2.55, c.len), matWhite);
-    body.position.set(0, 1.62, c.z);
-    body.castShadow = true;
-    body.receiveShadow = true;
-    exterior.add(body);
-
-    const skirt = new THREE.Mesh(new THREE.BoxGeometry(2.62, 0.56, c.len + 0.04), matGreen);
-    skirt.position.set(0, 0.72, c.z);
-    exterior.add(skirt);
-
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(2.48, 0.28, c.len - 0.1), matGreen);
-    roof.position.set(0, 2.95, c.z);
-    exterior.add(roof);
-
-    // 車頂空調箱與設備
-    const ac = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.26, c.len * 0.42), matRoofAc);
-    ac.position.set(0, 3.16, c.z);
-    exterior.add(ac);
-
-    const win = new THREE.Mesh(
-      new THREE.BoxGeometry(2.64, 1.05, c.len - 0.9),
-      new THREE.MeshStandardMaterial({ color: 0x20313d, roughness: 0.12, metalness: 0.65 })
-    );
-    win.position.set(0, 1.88, c.z);
-    exterior.add(win);
-  }
-  for (const bz of [9.25, 17.75]) {
-    const bel = new THREE.Mesh(new THREE.BoxGeometry(2.3, 2.35, 1.15), matBellows);
-    bel.position.set(0, 1.58, bz);
-    exterior.add(bel);
-  }
-  for (const hx of [-0.82, 0.82]) {
-    const hl = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.16, 0.08), matHead);
-    hl.position.set(hx, 0.95, 0.05);
-    const tl = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.16, 0.08), matTail);
-    tl.position.set(hx, 0.95, 26.95);
-    exterior.add(hl, tl);
-  }
+  // ---------- 1. 載入 Blender 精雕 5 節 Alstom Citadis 305 外觀（供俯視視角） ----------
+  let glbTram = null;
+  let currentPanto = 0;
+  loadCitadis305Template()
+    .then((tpl) => {
+      glbTram = cloneCitadis305(tpl);
+      // 模型全長 33.4m 置中於原點，後移 +16.7m 使車頭鼻尖精準對齊玩家座標 s，-Z 朝前！
+      glbTram.group.position.set(0, 0, 16.7);
+      exterior.add(glbTram.group);
+    })
+    .catch((err) => console.warn("Failed to load citadis305.glb for player train:", err));
 
   // ---------- 2. 精緻 3D 車廂內裝與 8 位搖晃乘客（供「車廂乘客」視角） ----------
   const matFloor = new THREE.MeshLambertMaterial({ color: 0x455059 });
@@ -187,13 +154,19 @@ export function createPlayerTrain(scene) {
 
   return {
     root,
-    update(pose, accelMs2, cameraMode, routeDir = 1) {
+    update(pose, accelMs2, cameraMode, routeDir = 1, pantoLift = 0) {
       const trackOffset = routeDir === 1 ? 0 : -5.35;
       root.position.copy(pose.pos).addScaledVector(pose.right, trackOffset);
       root.rotation.y = routeDir === 1 ? pose.yaw : pose.yaw + Math.PI;
 
+      // 平滑升／降車頂快充集電弓
+      if (glbTram) {
+        currentPanto += (pantoLift - currentPanto) * 0.08;
+        glbTram.setPantograph(currentPanto);
+      }
+
       // 依視角自動切換外殼／內裝顯示，避免擋住駕駛室或車廂鏡頭
-      if (cameraMode === "top") {
+      if (cameraMode === "side" || cameraMode === "top") {
         root.visible = true;
         exterior.visible = true;
         interior.visible = false;

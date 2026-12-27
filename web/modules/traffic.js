@@ -4,6 +4,7 @@
 
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js";
 import { TOTAL_LENGTH, getPoseAtS } from "./route_top10.js";
+import { loadCitadis305Template, cloneCitadis305 } from "./tram_loader.js";
 
 function buildOncomingLrtTrain() {
   const train = new THREE.Group();
@@ -78,7 +79,55 @@ function buildTrafficVehicle(type, colorHex) {
   const matHead = new THREE.MeshBasicMaterial({ color: 0xfff6c7 });
   const matTail = new THREE.MeshBasicMaterial({ color: 0xff3b30 });
 
-  if (type === "bus") {
+  if (type === "scooter") {
+    // 台灣街頭低多邊形機車＋騎士剪影
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.56, 1.55), matBody);
+    body.position.set(0, 0.52, 0);
+    body.castShadow = true;
+    const shield = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.45, 0.34), matBody);
+    shield.position.set(0, 0.85, -0.58);
+    const riderBody = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.62, 0.32), new THREE.MeshLambertMaterial({ color: 0x3a4956 }));
+    riderBody.position.set(0, 1.08, 0.05);
+    riderBody.castShadow = true;
+    const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 8), new THREE.MeshStandardMaterial({ color: 0xe8edf0, roughness: 0.3 }));
+    helmet.position.set(0, 1.54, 0.02);
+    g.add(body, shield, riderBody, helmet);
+    for (const wz of [-0.52, 0.52]) {
+      const w = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.14, 8), matWheel);
+      w.rotation.z = Math.PI / 2;
+      w.position.set(0, 0.24, wz);
+      g.add(w);
+    }
+    const hl = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.12, 0.06), matHead);
+    hl.position.set(0, 0.96, -0.76);
+    const tl = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.1, 0.06), matTail);
+    tl.position.set(0, 0.68, 0.78);
+    g.add(hl, tl);
+  } else if (type === "truck") {
+    // 台灣街頭常見藍色小貨車
+    const bed = new THREE.Mesh(new THREE.BoxGeometry(1.78, 0.52, 2.75), matBody);
+    bed.position.set(0, 0.92, 0.88);
+    bed.castShadow = true;
+    const chassis = new THREE.Mesh(new THREE.BoxGeometry(1.66, 0.34, 4.1), matWheel);
+    chassis.position.set(0, 0.52, 0.1);
+    const cab = new THREE.Mesh(new THREE.BoxGeometry(1.74, 1.25, 1.48), matBody);
+    cab.position.set(0, 1.25, -1.25);
+    cab.castShadow = true;
+    const win = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.56, 0.08), matGlass);
+    win.position.set(0, 1.52, -2.0);
+    g.add(chassis, bed, cab, win);
+    for (const [wx, wz] of [[-0.84, -1.25], [0.84, -1.25], [-0.84, 1.25], [0.84, 1.25]]) {
+      const w = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.22, 8), matWheel);
+      w.rotation.z = Math.PI / 2;
+      w.position.set(wx, 0.32, wz);
+      g.add(w);
+    }
+    const hl = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.16, 0.08), matHead);
+    hl.position.set(0, 0.76, -2.0);
+    const tl = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.14, 0.08), matTail);
+    tl.position.set(0, 0.72, 2.26);
+    g.add(hl, tl);
+  } else if (type === "bus") {
     const body = new THREE.Mesh(new THREE.BoxGeometry(2.45, 2.55, 9.6), matBody);
     body.position.y = 1.65;
     body.castShadow = true;
@@ -138,12 +187,30 @@ export function createCityTraffic(scene) {
   const group = new THREE.Group();
   scene.add(group);
 
-  // 1. 兩列對向高雄輕軌列車（對向軌道 -3.5m，往反方向 -s 駛來）
+  // 1. 兩列對向高雄輕軌列車（載入 Blender 精雕 5 節 Alstom Citadis 305 GLB！）
   const oncomingTrams = [
-    { mesh: buildOncomingLrtTrain(), s: 420, speedMs: 9.2 },
-    { mesh: buildOncomingLrtTrain(), s: 2520, speedMs: 10.2 },
+    { mesh: new THREE.Group(), s: 420, speedMs: 9.2, ready: false },
+    { mesh: new THREE.Group(), s: 2520, speedMs: 10.2, ready: false },
   ];
-  oncomingTrams.forEach((t) => group.add(t.mesh));
+  oncomingTrams.forEach((t) => {
+    t.mesh.visible = false;
+    group.add(t.mesh);
+  });
+  loadCitadis305Template()
+    .then((tpl) => {
+      for (const t of oncomingTrams) {
+        const inst = cloneCitadis305(tpl);
+        t.mesh.add(inst.group);
+        t.ready = true;
+      }
+    })
+    .catch((err) => {
+      console.warn("Fallback to procedural tram:", err);
+      for (const t of oncomingTrams) {
+        t.mesh.add(buildOncomingLrtTrain());
+        t.ready = true;
+      }
+    });
 
   // 2. 兩側柏油車道動態車流（左側車道隨島式月台外移至 -11.0 / -15.0m）
   const palette = [0xd8dde2, 0x3b4958, 0x9aa3ab, 0x8b3a3a, 0x3f6b58, 0xe8c530, 0x4b6a88];
@@ -155,20 +222,24 @@ export function createCityTraffic(scene) {
     { offsetR: -15.0, dir: -1, baseSpeed: 10.4 },
   ];
 
-  for (let i = 0; i < 24; i++) {
+  for (let i = 0; i < 32; i++) {
     const lane = laneConfigs[i % laneConfigs.length];
-    const isTaxi = i % 5 === 0;
-    const isBus = i % 9 === 0 && !isTaxi;
-    const type = isBus ? "bus" : (isTaxi ? "taxi" : "car");
-    const col = isTaxi ? 0xf2c21a : (isBus ? 0xe9eef0 : palette[i % palette.length]);
+    const isScooter = i >= 24 || i % 7 === 3;
+    const isTaxi = !isScooter && i % 5 === 0;
+    const isTruck = !isScooter && !isTaxi && i % 8 === 2;
+    const isBus = !isScooter && !isTaxi && !isTruck && i % 9 === 0;
+    const type = isScooter ? "scooter" : (isBus ? "bus" : (isTruck ? "truck" : (isTaxi ? "taxi" : "car")));
+    const col = isTaxi ? 0xf2c21a : (isTruck ? 0x2c6eb5 : (isBus ? 0xe9eef0 : palette[i % palette.length]));
     const mesh = buildTrafficVehicle(type, col);
     group.add(mesh);
+    // 機車靠右側車道緣行駛，更像高雄街頭！
+    const extraOff = isScooter ? (lane.offsetR > 0 ? 1.4 : -1.2) : 0;
     vehicles.push({
       mesh,
-      offsetR: lane.offsetR,
+      offsetR: lane.offsetR + extraOff,
       dir: lane.dir,
-      speedMs: lane.baseSpeed + (i % 4) * 1.1,
-      s: ((i * 217) % (TOTAL_LENGTH - 120)) + 60,
+      speedMs: lane.baseSpeed + (isScooter ? -0.8 : (i % 4) * 1.0),
+      s: ((i * 163) % (TOTAL_LENGTH - 120)) + 60,
     });
   }
 
@@ -193,7 +264,7 @@ export function createCityTraffic(scene) {
       // 更新對向輕軌列車（順行時對向位於 -5.35m 往 -s 駛來；逆行時對向位於 0m 往 +s 駛來）
       const oncomingOffsetR = routeDir === 1 ? -5.35 : 0;
       oncomingTrams.forEach((tram, idx) => {
-        const active = idx < maxActiveTrams;
+        const active = tram.ready && idx < maxActiveTrams;
         tram.mesh.visible = active;
         if (!active) return;
         tram.s += (routeDir === 1 ? -1 : 1) * tram.speedMs * dt;

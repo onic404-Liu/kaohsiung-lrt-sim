@@ -109,7 +109,7 @@ export const STATIONS = [
 export const TOTAL_LENGTH = 5320; // 總長 5.32 km（含 C27 樹洞延伸視景）
 
 // ---------- 平面曲率與高程函式（平滑、真實輕軌半徑 >= 140m） ----------
-function curvatureAtS(s) {
+export function curvatureAtS(s) {
   // 正值向左轉，負值向右轉（rad / m）
   if (s > 260 && s < 460) return 0.0022 * Math.sin(((s - 260) / 200) * Math.PI);      // C3->C5 微左彎入時代大道
   if (s > 780 && s < 1040) return -0.0034 * Math.sin(((s - 780) / 260) * Math.PI);    // C5->C8 右轉面向高雄港灣

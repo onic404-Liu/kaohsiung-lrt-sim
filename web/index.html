@@ -6,333 +6,209 @@
   <title>高雄輕軌駕駛模擬器｜十大超人氣車站精華線</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%2322a055'/><text x='16' y='21' font-size='14' font-family='sans-serif' font-weight='bold' text-anchor='middle' fill='white'>LRT</text></svg>">
   <link rel="stylesheet" href="./style.css">
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    }
+  }
+  </script>
 </head>
 <body>
   <main id="sim-stage" class="sim-stage" aria-label="高雄輕軌十大超人氣車站駕駛模擬視窗">
-    <!-- Three.js WebGL 深度補幀視景（含慣性點頭俯仰震動） -->
+    <!-- Three.js WebGL 視景（含慣性點頭俯仰震動） -->
     <div id="view-rig" class="view-rig">
       <canvas id="gl-canvas" class="sim-canvas" aria-label="輕軌駕駛室前擋風玻璃視景"></canvas>
       <canvas id="fx-canvas" class="sim-canvas fx-layer" aria-hidden="true"></canvas>
     </div>
 
-    <!-- 危險警告紅框 & 車頭邊框 -->
-    <div id="danger-vignette" class="danger-vignette" aria-hidden="true"></div>
-    <div class="cab-frame" aria-hidden="true"></div>
-
-    <!-- 頂部容器：資訊列 + 專用號誌預告 + 提示條（垂直堆疊絕不重疊） -->
-    <div class="top-dock">
-      <header class="hud-top">
-        <div class="station-pill" aria-live="polite">
-          <span class="badge-lrt">LRT</span>
-          <div class="station-text">
-            <strong id="hud-route">C3 前鎮之星 ➔ C5 夢時代</strong>
-            <span id="hud-zone">C3 前鎮之星站 · 白色雙曲天空單車橋</span>
-          </div>
-        </div>
-
-        <div class="top-actions">
-          <div id="load-pill" class="load-pill" aria-live="polite">第 1 / 10 站</div>
-          <button id="btn-stations" type="button" class="chip-btn is-accent" command="show-modal" commandfor="station-dialog" aria-label="選擇或跳過車站">
-            🚉 選站 / 跳站
-          </button>
-          <button id="btn-test-mode" type="button" class="chip-btn" aria-pressed="false" aria-label="切換測試漫遊模式">
-            ▶ 測試漫遊：關
-          </button>
-          <div id="speed-mul-group" class="seg-group" role="group" aria-label="測試模式倍速" hidden>
-            <button type="button" class="seg-btn is-active" data-mul="1">1×</button>
-            <button type="button" class="seg-btn" data-mul="2">2×</button>
-            <button type="button" class="seg-btn" data-mul="3">3×</button>
-          </div>
-          <div id="quality-group" class="seg-group" role="group" aria-label="切換畫質檔次">
-            <button type="button" class="seg-btn is-active" data-q="high" aria-pressed="true">最高</button>
-            <button type="button" class="seg-btn" data-q="medium" aria-pressed="false">次高</button>
-            <button type="button" class="seg-btn" data-q="low" aria-pressed="false">一般</button>
-          </div>
-          <button id="btn-assist" type="button" class="chip-btn" aria-pressed="false" aria-label="切換定速限速輔助">
-            限速輔助：關
-          </button>
-          <button id="btn-info" type="button" class="chip-btn" command="show-modal" commandfor="info-dialog" aria-label="資料來源與操作說明">
-            ℹ 說明
-          </button>
-          <button id="btn-reset-top" type="button" class="chip-btn" aria-label="重新發車">
-            ↺ 重來
-          </button>
-        </div>
-      </header>
-
-      <!-- 6 種視角快速切換列（桌機鍵盤 C 循環 / 1–6 直達） -->
-      <nav id="cam-bar" class="cam-bar" role="group" aria-label="切換攝影機視角">
-        <button type="button" class="cam-btn is-active" data-cam="front" aria-pressed="true">前</button>
-        <button type="button" class="cam-btn" data-cam="left" aria-pressed="false">左</button>
-        <button type="button" class="cam-btn" data-cam="right" aria-pressed="false">右</button>
-        <button type="button" class="cam-btn" data-cam="top" aria-pressed="false">俯視</button>
-        <button type="button" class="cam-btn" data-cam="back" aria-pressed="false">後</button>
-        <button type="button" class="cam-btn" data-cam="cabin" aria-pressed="false">車廂</button>
-      </nav>
-
-      <!-- 中央懸浮狀態列：左「前方專用號誌預告燈箱」 + 中「提示條」 + 右「乘客慣性平衡／舒適度」 -->
-      <div class="status-strip">
-        <!-- 高雄輕軌專用五態白燈號誌預告器 (Cab Signal Repeater) -->
-        <aside id="signal-repeater" class="signal-repeater" aria-label="前方輕軌專用號誌預告">
-          <svg id="sig-svg" class="sig-svg" viewBox="0 0 48 68" aria-hidden="true">
-            <rect x="4" y="4" width="40" height="60" rx="8" fill="#0d1115" stroke="#4f5c66" stroke-width="2"/>
-            <!-- 三角形預告／確認燈 -->
-            <polygon id="sig-tri" points="24,11 13,29 35,29" fill="none" stroke="#303840" stroke-width="3" stroke-linejoin="round"/>
-            <!-- 橫線停止燈 -->
-            <rect id="sig-hor" x="11" y="40" width="26" height="7" rx="3.5" fill="#2a3036"/>
-            <!-- 直線通行燈 -->
-            <rect id="sig-ver" x="20.5" y="31" width="7" height="27" rx="3.5" fill="#2a3036"/>
-          </svg>
-          <div class="sig-meta">
-            <strong id="sig-name">建工路口</strong>
-            <span id="sig-dist-label" class="sig-dist">距停止線 12.0 m</span>
-          </div>
-        </aside>
-
-        <!-- 中央路況／警鈴／乘客抱怨氣泡 -->
-        <div class="toast-stack">
-          <div id="event-toast" class="event-toast" role="status" aria-live="polite" hidden></div>
-          <div id="complaint-bubble" class="complaint-bubble" role="alert" aria-live="assertive" hidden></div>
-        </div>
-      </div>
+    <!-- 第一人稱駕駛室前擋風玻璃窗框與雨刷（僅駕駛座視角顯示，可在設定切換） -->
+    <div id="cab-overlay" class="cab-overlay" aria-hidden="true">
+      <svg class="cab-svg" viewBox="0 0 1280 720" preserveAspectRatio="none">
+        <!-- 左／右傾斜 A 柱 -->
+        <polygon points="0,0 132,0 74,720 0,720" fill="#171b1f"/>
+        <polygon points="118,0 138,0 82,720 62,720" fill="#2d343b"/>
+        <polygon points="1280,0 1148,0 1206,720 1280,720" fill="#171b1f"/>
+        <polygon points="1162,0 1142,0 1198,720 1218,720" fill="#2d343b"/>
+        <!-- 上方細弧車頂框 -->
+        <path d="M 0,0 L 1280,0 L 1280,26 Q 640,46 0,26 Z" fill="#171b1f"/>
+        <path d="M 96,28 Q 640,48 1184,28 L 1184,33 Q 640,53 96,33 Z" fill="#323a42"/>
+        <!-- 下方儀表台前緣 -->
+        <path d="M 0,720 L 0,680 Q 640,656 1280,680 L 1280,720 Z" fill="#181d22"/>
+        <path d="M 70,682 Q 640,658 1210,682 L 1210,690 Q 640,666 70,690 Z" fill="#2c333a"/>
+      </svg>
+      <div id="cab-wiper" class="cab-wiper"></div>
     </div>
 
-    <!-- 畫面正中央大型醒目警告號誌（超速 / 橫線紅燈 / 車輛闖入！） -->
+    <!-- 超速／危險紅框泛紅暈映 -->
+    <div id="danger-vignette" class="danger-vignette" aria-hidden="true"></div>
+
+    <!-- ① 左上角：整合式路線與路口號誌卡 -->
+    <div class="hud-tl">
+      <div class="glass-pill route-pill" aria-live="polite">
+        <span class="badge-lrt">LRT</span>
+        <strong id="hud-route">C3 前鎮之星 → C5 夢時代</strong>
+      </div>
+
+      <aside id="signal-repeater" class="glass-card signal-mini" aria-label="前方輕軌號誌與下站距離">
+        <svg id="sig-svg" class="sig-svg" viewBox="0 0 36 52" aria-hidden="true">
+          <rect x="3" y="3" width="30" height="46" rx="7" fill="#0d1115" stroke="#596873" stroke-width="1.8"/>
+          <polygon id="sig-tri" points="18,9 10,22 26,22" fill="none" stroke="#303840" stroke-width="2.4" stroke-linejoin="round"/>
+          <rect id="sig-hor" x="9" y="30" width="18" height="5" rx="2.5" fill="#2a3036"/>
+          <rect id="sig-ver" x="15.5" y="23" width="5" height="20" rx="2.5" fill="#2a3036"/>
+        </svg>
+        <div class="sig-meta">
+          <strong id="sig-name-dist">中山三路口 116m</strong>
+          <span id="hud-dist" class="hud-dist">距 C5 520m</span>
+        </div>
+      </aside>
+    </div>
+
+    <!-- ② 右上角：精簡系統列（1x/2x/3x、視角、設定）＋ 折疊式乘客狀態膠囊 -->
+    <div class="hud-tr">
+      <div class="sys-row">
+        <div id="speed-mul-group" class="glass-seg" role="group" aria-label="模擬時間倍速">
+          <button type="button" class="seg-btn is-active" data-mul="1" aria-pressed="true">1x</button>
+          <button type="button" class="seg-btn" data-mul="2" aria-pressed="false">2x</button>
+          <button type="button" class="seg-btn" data-mul="3" aria-pressed="false">3x</button>
+        </div>
+        <button id="btn-cam-cycle" type="button" class="glass-btn" aria-label="循環切換攝影機視角">
+          <span aria-hidden="true">📹</span>
+          <span id="cam-label">駕駛座</span>
+        </button>
+        <button id="btn-settings" type="button" class="glass-btn" command="show-modal" commandfor="settings-dialog" aria-label="開啟設定">
+          <span aria-hidden="true">⚙</span>
+          <span>設定</span>
+        </button>
+      </div>
+
+      <!-- 折疊式乘客舒適度與評分膠囊 -->
+      <button id="comfort-pill" type="button" class="glass-pill comfort-pill" aria-expanded="false" aria-controls="comfort-drawer">
+        <span>舒適度 <strong id="comfort-pct">100%</strong></span>
+        <span class="dot-sep" aria-hidden="true">·</span>
+        <span id="hud-score-wrap">評分 <strong id="hud-score">1000</strong></span>
+      </button>
+
+      <!-- 浮動扣分／加分提示（如 -10 超速、+10 鳴鈴） -->
+      <div id="score-delta-pop" class="score-delta-pop" role="status" aria-live="polite" hidden></div>
+
+      <!-- 僅於急煞／超速／過彎過快或點擊時展開的迷你車廂晃動卡 -->
+      <aside id="comfort-drawer" class="glass-card comfort-drawer" aria-label="車廂乘客晃動狀態" hidden>
+        <div class="comfort-head">
+          <span>車廂晃動監測</span>
+          <span id="gforce-label" class="gforce-label">+0.00 m/s²</span>
+        </div>
+        <svg class="cabin-svg" viewBox="0 0 212 50" aria-hidden="true">
+          <rect x="3" y="3" width="206" height="42" rx="8" fill="#17242e" stroke="#4f6b5a" stroke-width="1.5"/>
+          <line x1="12" y1="10" x2="200" y2="10" stroke="#9ab0b8" stroke-width="1.4"/>
+          <g id="cabin-straps" stroke="#d9e5dc" stroke-width="1.1" fill="none">
+            <path class="strap" data-x="25" d="M25,10 L25,18"/>
+            <path class="strap" data-x="48" d="M48,10 L48,18"/>
+            <path class="strap" data-x="72" d="M72,10 L72,18"/>
+            <path class="strap" data-x="96" d="M96,10 L96,18"/>
+            <path class="strap" data-x="119" d="M119,10 L119,18"/>
+            <path class="strap" data-x="143" d="M143,10 L143,18"/>
+            <path class="strap" data-x="167" d="M167,10 L167,18"/>
+            <path class="strap" data-x="189" d="M189,10 L189,18"/>
+          </g>
+          <g id="cabin-passengers">
+            <g class="pax-person" data-x="22" data-mul="0.92" transform="rotate(0 22 40)"><circle cx="22" cy="18" r="3.1" fill="#f3d8c4"/><line x1="22" y1="22" x2="22" y2="33" stroke="#8fd3a8" stroke-width="3.8" stroke-linecap="round"/><line x1="20" y1="33" x2="18.5" y2="40" stroke="#364a59" stroke-width="2" stroke-linecap="round"/><line x1="24" y1="33" x2="25.5" y2="40" stroke="#364a59" stroke-width="2" stroke-linecap="round"/></g>
+            <g class="pax-person" data-x="46" data-mul="1.08" transform="rotate(0 46 40)"><circle cx="46" cy="17.5" r="3.2" fill="#e8c8b0"/><line x1="46" y1="21" x2="46" y2="33" stroke="#6bb5e8" stroke-width="4" stroke-linecap="round"/><line x1="44" y1="33" x2="42.5" y2="40" stroke="#2d3b46" stroke-width="2" stroke-linecap="round"/><line x1="48" y1="33" x2="49.5" y2="40" stroke="#2d3b46" stroke-width="2" stroke-linecap="round"/></g>
+            <g class="pax-person" data-x="70" data-mul="0.86" transform="rotate(0 70 40)"><circle cx="70" cy="19.5" r="3" fill="#f5dcc9"/><line x1="70" y1="23" x2="70" y2="33" stroke="#f2a65a" stroke-width="3.7" stroke-linecap="round"/><line x1="68" y1="33" x2="66.5" y2="40" stroke="#3c4c57" stroke-width="2" stroke-linecap="round"/><line x1="72" y1="33" x2="73.5" y2="40" stroke="#3c4c57" stroke-width="2" stroke-linecap="round"/></g>
+            <g class="pax-person" data-x="94" data-mul="1.12" transform="rotate(0 94 40)"><circle cx="94" cy="17" r="3.3" fill="#e2c2a8"/><line x1="94" y1="21" x2="94" y2="33" stroke="#d8e3e8" stroke-width="4" stroke-linecap="round"/><line x1="92" y1="33" x2="90.5" y2="40" stroke="#2a353d" stroke-width="2" stroke-linecap="round"/><line x1="96" y1="33" x2="97.5" y2="40" stroke="#2a353d" stroke-width="2" stroke-linecap="round"/></g>
+            <g class="pax-person" data-x="118" data-mul="0.96" transform="rotate(0 118 40)"><circle cx="118" cy="19" r="3.1" fill="#f4dac7"/><line x1="118" y1="22.5" x2="118" y2="33" stroke="#c39be8" stroke-width="3.8" stroke-linecap="round"/><line x1="116" y1="33" x2="114.5" y2="40" stroke="#364652" stroke-width="2" stroke-linecap="round"/><line x1="120" y1="33" x2="121.5" y2="40" stroke="#364652" stroke-width="2" stroke-linecap="round"/></g>
+            <g class="pax-person" data-x="142" data-mul="1.05" transform="rotate(0 142 40)"><circle cx="142" cy="18" r="3.1" fill="#ecd0ba"/><line x1="142" y1="21.5" x2="142" y2="33" stroke="#e98aa6" stroke-width="3.8" stroke-linecap="round"/><line x1="140" y1="33" x2="138.5" y2="40" stroke="#313f4b" stroke-width="2" stroke-linecap="round"/><line x1="144" y1="33" x2="145.5" y2="40" stroke="#313f4b" stroke-width="2" stroke-linecap="round"/></g>
+            <g class="pax-person" data-x="166" data-mul="1.15" transform="rotate(0 166 40)"><circle cx="166" cy="17.5" r="3.2" fill="#e5c5ae"/><line x1="166" y1="21" x2="166" y2="33" stroke="#5ec9b8" stroke-width="3.9" stroke-linecap="round"/><line x1="164" y1="33" x2="162.5" y2="40" stroke="#2c3a44" stroke-width="2" stroke-linecap="round"/><line x1="168" y1="33" x2="169.5" y2="40" stroke="#2c3a44" stroke-width="2" stroke-linecap="round"/></g>
+            <g class="pax-person" data-x="189" data-mul="0.90" transform="rotate(0 189 40)"><circle cx="189" cy="19.5" r="3" fill="#f3d8c4"/><line x1="189" y1="23" x2="189" y2="33" stroke="#f0d264" stroke-width="3.7" stroke-linecap="round"/><line x1="187" y1="33" x2="185.5" y2="40" stroke="#364856" stroke-width="2" stroke-linecap="round"/><line x1="191" y1="33" x2="192.5" y2="40" stroke="#364856" stroke-width="2" stroke-linecap="round"/></g>
+          </g>
+        </svg>
+        <div class="comfort-bar-bg"><div id="comfort-bar" class="comfort-bar"></div></div>
+        <div id="complaint-bubble" class="complaint-inline" hidden></div>
+      </aside>
+    </div>
+
+    <!-- 中央上方輕量提示與大型緊急警告 -->
+    <div id="event-toast" class="event-toast" role="status" aria-live="polite" hidden></div>
     <div id="center-warning" class="center-warning" role="alert" aria-live="assertive" hidden>
       <span id="cw-icon" class="cw-icon" aria-hidden="true">⚠</span>
       <div class="cw-text">
         <strong id="cw-title">超速警告</strong>
-        <span id="cw-sub">目前 48 km/h / 限速 40</span>
+        <span id="cw-sub">目前 52 km/h / 限速 45</span>
       </div>
     </div>
 
-    <!-- 進站倒數停車距離尺 + 即時預估煞停點 + 俯視車身對位 CCTV -->
-    <section id="stop-panel" class="stop-panel" aria-label="進站對位與預估煞停距離" hidden>
-      <div class="stop-ruler-head">
-        <span id="stop-panel-title">C27 停止線對位</span>
-        <strong id="stop-dist-text">45.0 m</strong>
-      </div>
-      <!-- 距離尺（綠色目標區 ±0.5m + 黃色「預估煞停點」菱形標記） -->
-      <div class="ruler-track">
-        <div class="ruler-target-zone" title="S級完美區 ±50cm"></div>
-        <div class="ruler-stop-line"></div>
-        <div id="ruler-pred" class="ruler-pred" title="照目前煞車力道預估煞停點"></div>
-        <div id="ruler-marker" class="ruler-marker"></div>
-      </div>
-      <div class="ruler-scale">
-        <span>35m</span>
-        <span>15m</span>
-        <span>停 0</span>
-        <span>+10m</span>
-      </div>
-      <div id="pred-caption" class="pred-caption">預估煞停：—</div>
-
-      <!-- 模擬駕駛台俯視車身對位 CCTV -->
-      <div class="cctv-box" aria-hidden="true">
-        <div class="cctv-label">CCTV 月台對位</div>
-        <div class="cctv-track">
-          <div id="cctv-platform-label" class="cctv-platform">C5 月台</div>
-          <div class="cctv-ok-band"></div>
-          <div class="cctv-stop-bar"></div>
-          <div id="cctv-train" class="cctv-train"></div>
+    <!-- ③ 左側邊緣：直立式單柄主控推桿 Master Controller（P4..P1 / N / B1..B4 + 獨立紅色 EB） -->
+    <aside class="master-controller" aria-label="直立式單柄主控推桿">
+      <div class="mc-panel glass-card">
+        <div class="mc-notches" role="group" aria-label="選擇牽引與煞車段位">
+          <button type="button" class="mc-notch is-p" data-val="100">P4</button>
+          <button type="button" class="mc-notch is-p" data-val="75">P3</button>
+          <button type="button" class="mc-notch is-p" data-val="50">P2</button>
+          <button type="button" class="mc-notch is-p" data-val="25">P1</button>
+          <button type="button" class="mc-notch is-n is-active" data-val="0">N</button>
+          <button type="button" class="mc-notch is-b" data-val="-25">B1</button>
+          <button type="button" class="mc-notch is-b" data-val="-50">B2</button>
+          <button type="button" class="mc-notch is-b" data-val="-75">B3</button>
+          <button type="button" class="mc-notch is-b" data-val="-100">B4</button>
+        </div>
+        <div id="mc-track" class="mc-track" role="slider" tabindex="0" aria-label="拖曳上下調整電門與煞車" aria-valuemin="-100" aria-valuemax="100" aria-valuenow="0">
+          <div class="mc-rail"></div>
+          <div id="mc-fill" class="mc-fill"></div>
+          <div class="mc-center-mark"></div>
+          <div id="mc-handle" class="mc-handle" aria-hidden="true"></div>
         </div>
       </div>
-    </section>
+      <button id="btn-eb" type="button" class="mc-eb-btn" aria-label="緊急煞車 EB (E)">EB</button>
+    </aside>
 
-    <!-- 底部總底座：駕駛台與版權列垂直堆疊，確保任何螢幕尺寸皆絕不重疊 -->
-    <div class="bottom-dock">
-      <section class="hud-bottom" aria-label="輕軌駕駛控制台">
-        <!-- 左側：時速、目標速限帶與分數 -->
-        <div class="speed-cluster">
-          <div class="speed-row-top">
-            <div class="speed-readout">
-              <span id="hud-speed" class="speed-num">0</span>
-              <span class="speed-unit">km/h</span>
-            </div>
-            <span id="hud-limit" class="limit-badge">限速 25</span>
-          </div>
-          <!-- 目標速限帶（三色：綠安全區 / 黃 +5 km/h 容許帶 / 紅超速區） -->
-          <div class="speed-gauge" aria-hidden="true">
-            <div id="speed-safe-band" class="speed-safe-band"></div>
-            <div id="speed-tol-band" class="speed-tol-band"></div>
-            <div id="speed-limit-tick" class="speed-limit-tick"></div>
-            <div id="speed-fill" class="speed-fill"></div>
-          </div>
-          <div class="score-row">
-            <span id="hud-dist" class="dist-text">距 C27 684.5 m</span>
-            <span id="hud-score-label" class="score-chip">評分 100</span>
-          </div>
+    <!-- ④ 底部中央：極簡儀表列（＋ 距下一站 < 100m 自動浮現進站停車尺） -->
+    <div class="hud-bc">
+      <section id="stop-panel" class="glass-card stop-panel" aria-label="進站精準停車尺" hidden>
+        <div class="stop-ruler-head">
+          <span id="stop-panel-title">C5 夢時代 停車尺</span>
+          <strong id="stop-dist-text">45.0 m</strong>
         </div>
-
-        <!-- 中央：單節車廂 8 人透視搖晃圖 直接置於推桿上方（依草圖位置） -->
-        <div class="controller-stack">
-          <aside id="comfort-widget" class="cabin-comfort-card" aria-label="單節車廂乘客舒適度與慣性平衡">
-            <div class="comfort-head">
-              <span>車廂乘客舒適度</span>
-              <strong id="comfort-pct">100%</strong>
-              <span id="gforce-label" class="gforce-label">+0.00 m/s²</span>
-            </div>
-            <svg class="cabin-svg" viewBox="0 0 212 56" aria-hidden="true">
-              <rect x="3" y="4" width="206" height="46" rx="9" fill="#17242e" stroke="#4f6b5a" stroke-width="1.8"/>
-              <rect x="11" y="10" width="56" height="24" rx="4" fill="#233745"/>
-              <rect x="78" y="10" width="56" height="24" rx="4" fill="#233745"/>
-              <rect x="145" y="10" width="56" height="24" rx="4" fill="#233745"/>
-              <rect x="4" y="43" width="204" height="6" rx="2" fill="#22a055" opacity="0.65"/>
-              <line x1="12" y1="12" x2="200" y2="12" stroke="#9ab0b8" stroke-width="1.6"/>
-              <g id="cabin-straps" stroke="#d9e5dc" stroke-width="1.2" fill="none">
-                <path class="strap" data-x="25" d="M25,12 L25,21"/>
-                <path class="strap" data-x="48" d="M48,12 L48,21"/>
-                <path class="strap" data-x="72" d="M72,12 L72,21"/>
-                <path class="strap" data-x="96" d="M96,12 L96,21"/>
-                <path class="strap" data-x="119" d="M119,12 L119,21"/>
-                <path class="strap" data-x="143" d="M143,12 L143,21"/>
-                <path class="strap" data-x="167" d="M167,12 L167,21"/>
-                <path class="strap" data-x="189" d="M189,12 L189,21"/>
-              </g>
-              <g id="cabin-passengers">
-                <g class="pax-person" data-x="22" data-mul="0.92" transform="rotate(0 22 44)">
-                  <circle cx="22" cy="21" r="3.4" fill="#f3d8c4"/>
-                  <line x1="22" y1="25" x2="22" y2="36" stroke="#8fd3a8" stroke-width="4.2" stroke-linecap="round"/>
-                  <line x1="20" y1="36" x2="18.5" y2="44" stroke="#364a59" stroke-width="2.3" stroke-linecap="round"/>
-                  <line x1="24" y1="36" x2="25.5" y2="44" stroke="#364a59" stroke-width="2.3" stroke-linecap="round"/>
-                </g>
-                <g class="pax-person" data-x="46" data-mul="1.08" transform="rotate(0 46 44)">
-                  <circle cx="46" cy="20" r="3.5" fill="#e8c8b0"/>
-                  <line x1="46" y1="24" x2="46" y2="36" stroke="#6bb5e8" stroke-width="4.4" stroke-linecap="round"/>
-                  <line x1="44" y1="36" x2="42.5" y2="44" stroke="#2d3b46" stroke-width="2.3" stroke-linecap="round"/>
-                  <line x1="48" y1="36" x2="49.5" y2="44" stroke="#2d3b46" stroke-width="2.3" stroke-linecap="round"/>
-                </g>
-                <g class="pax-person" data-x="70" data-mul="0.86" transform="rotate(0 70 44)">
-                  <circle cx="70" cy="22.5" r="3.2" fill="#f5dcc9"/>
-                  <line x1="70" y1="26" x2="70" y2="36.5" stroke="#f2a65a" stroke-width="4.0" stroke-linecap="round"/>
-                  <line x1="68" y1="36.5" x2="66.5" y2="44" stroke="#3c4c57" stroke-width="2.2" stroke-linecap="round"/>
-                  <line x1="72" y1="36.5" x2="73.5" y2="44" stroke="#3c4c57" stroke-width="2.2" stroke-linecap="round"/>
-                </g>
-                <g class="pax-person" data-x="94" data-mul="1.12" transform="rotate(0 94 44)">
-                  <circle cx="94" cy="19.5" r="3.6" fill="#e2c2a8"/>
-                  <line x1="94" y1="23.5" x2="94" y2="36" stroke="#d8e3e8" stroke-width="4.4" stroke-linecap="round"/>
-                  <line x1="92" y1="36" x2="90.5" y2="44" stroke="#2a353d" stroke-width="2.3" stroke-linecap="round"/>
-                  <line x1="96" y1="36" x2="97.5" y2="44" stroke="#2a353d" stroke-width="2.3" stroke-linecap="round"/>
-                </g>
-                <g class="pax-person" data-x="118" data-mul="0.96" transform="rotate(0 118 44)">
-                  <circle cx="118" cy="21.5" r="3.4" fill="#f4dac7"/>
-                  <line x1="118" y1="25.5" x2="118" y2="36" stroke="#c39be8" stroke-width="4.2" stroke-linecap="round"/>
-                  <line x1="116" y1="36" x2="114.5" y2="44" stroke="#364652" stroke-width="2.2" stroke-linecap="round"/>
-                  <line x1="120" y1="36" x2="121.5" y2="44" stroke="#364652" stroke-width="2.2" stroke-linecap="round"/>
-                </g>
-                <g class="pax-person" data-x="142" data-mul="1.05" transform="rotate(0 142 44)">
-                  <circle cx="142" cy="20.5" r="3.4" fill="#ecd0ba"/>
-                  <line x1="142" y1="24.5" x2="142" y2="36" stroke="#e98aa6" stroke-width="4.2" stroke-linecap="round"/>
-                  <line x1="140" y1="36" x2="138.5" y2="44" stroke="#313f4b" stroke-width="2.3" stroke-linecap="round"/>
-                  <line x1="144" y1="36" x2="145.5" y2="44" stroke="#313f4b" stroke-width="2.3" stroke-linecap="round"/>
-                </g>
-                <g class="pax-person" data-x="166" data-mul="1.15" transform="rotate(0 166 44)">
-                  <circle cx="166" cy="20" r="3.5" fill="#e5c5ae"/>
-                  <line x1="166" y1="24" x2="166" y2="36" stroke="#5ec9b8" stroke-width="4.3" stroke-linecap="round"/>
-                  <line x1="164" y1="36" x2="162.5" y2="44" stroke="#2c3a44" stroke-width="2.3" stroke-linecap="round"/>
-                  <line x1="168" y1="36" x2="169.5" y2="44" stroke="#2c3a44" stroke-width="2.3" stroke-linecap="round"/>
-                </g>
-                <g class="pax-person" data-x="189" data-mul="0.90" transform="rotate(0 189 44)">
-                  <circle cx="189" cy="22" r="3.2" fill="#f3d8c4"/>
-                  <line x1="189" y1="25.5" x2="189" y2="36.5" stroke="#f0d264" stroke-width="4.0" stroke-linecap="round"/>
-                  <line x1="187" y1="36.5" x2="185.5" y2="44" stroke="#364856" stroke-width="2.2" stroke-linecap="round"/>
-                  <line x1="191" y1="36.5" x2="192.5" y2="44" stroke="#364856" stroke-width="2.2" stroke-linecap="round"/>
-                </g>
-              </g>
-              <circle cx="38" cy="51.5" r="3" fill="#0d1317" stroke="#62727f" stroke-width="1"/>
-              <circle cx="174" cy="51.5" r="3" fill="#0d1317" stroke="#62727f" stroke-width="1"/>
-            </svg>
-            <div class="comfort-bar-bg">
-              <div id="comfort-bar" class="comfort-bar"></div>
-            </div>
-          </aside>
-
-          <!-- 可拖曳連續無段主控推桿（Citadis 305） -->
-          <div class="controller-cluster" role="group" aria-label="無段電門與煞車主控桿">
-            <div class="analog-row">
-              <span id="hud-notch-label" class="notch-chip">N 惰行</span>
-              <input id="throttle-slider" class="throttle-slider" type="range" min="-125" max="100" step="1" value="0" aria-label="無段電門與煞車推桿（負值煞車、0惰行、正值加速）">
-              <span id="hud-accel-cmd" class="accel-cmd">0%</span>
-            </div>
-            <div class="notch-bar" id="notch-bar">
-              <button type="button" class="notch-btn is-eb" data-val="-125" aria-label="緊急煞車 EB">EB</button>
-              <button type="button" class="notch-btn is-b" data-val="-100" aria-label="最大常用煞車 B5">B5</button>
-              <button type="button" class="notch-btn is-b" data-val="-70" aria-label="煞車 B3">B3</button>
-              <button type="button" class="notch-btn is-b" data-val="-35" aria-label="輕煞車 B1">B1</button>
-              <button type="button" class="notch-btn is-n is-active" data-val="0" aria-label="惰行 N">N</button>
-              <button type="button" class="notch-btn is-p" data-val="25" aria-label="微電門 P1">P1</button>
-              <button type="button" class="notch-btn is-p" data-val="55" aria-label="電門 P2">P2</button>
-              <button type="button" class="notch-btn is-p" data-val="80" aria-label="電門 P3">P3</button>
-              <button type="button" class="notch-btn is-p" data-val="100" aria-label="全速電門 P4">P4</button>
-            </div>
-            <div class="step-controls">
-              <button id="btn-brake" type="button" class="step-btn brake" aria-label="微幅減速煞車 (S)">▼ 煞車<span class="kbd-hint"> (S)</span></button>
-              <button id="btn-coast" type="button" class="step-btn coast" aria-label="惰行 N (X)">N 惰行</button>
-              <button id="btn-accel" type="button" class="step-btn accel" aria-label="微幅加速電門 (W)">▲ 加速<span class="kbd-hint"> (W)</span></button>
-            </div>
-          </div>
+        <div class="ruler-track">
+          <div class="ruler-target-zone" title="S級完美區 ±60cm"></div>
+          <div class="ruler-stop-line"></div>
+          <div id="ruler-pred" class="ruler-pred" title="預估煞停點"></div>
+          <div id="ruler-marker" class="ruler-marker"></div>
         </div>
-
-        <!-- 右側：F/R 方向開關、警鈴與音效 -->
-        <div class="action-cluster">
-          <div class="reverser-row" role="group" aria-label="前進後退方向開關">
-            <button id="btn-dir-f" type="button" class="dir-btn is-active" aria-pressed="true" aria-label="前進檔 F">F 前</button>
-            <button id="btn-dir-r" type="button" class="dir-btn" aria-pressed="false" aria-label="慢速倒車檔 R（限速 5 km/h）">R 退</button>
-          </div>
-          <button id="btn-bell" type="button" class="bell-btn" aria-label="鳴放警鈴叮噹聲 (空白鍵)">
-            🔔 警鈴
-            <small class="kbd-hint">Space</small>
-          </button>
-          <button id="btn-eb-quick" type="button" class="eb-quick-btn" aria-label="緊急煞車 EB">
-            EB
-          </button>
-          <button id="btn-audio" type="button" class="sound-btn" aria-pressed="true" aria-label="切換音效開關">
-            🔊 <span class="audio-label">音效開</span>
-          </button>
+        <div class="ruler-scale">
+          <span>35m</span>
+          <span>15m</span>
+          <span>停 0</span>
+          <span>+10m</span>
         </div>
       </section>
 
-      <footer class="attrib-bar">
-        <span>© OpenStreetMap contributors</span>
-        <span class="attrib-long" aria-hidden="true">·</span>
-        <span class="attrib-long">高雄輕軌十大超人氣車站模組化 3D 精華線（非實體連續路線）</span>
-        <span class="attrib-long" aria-hidden="true">·</span>
-        <span class="attrib-short">· 十大熱門站精華線</span>
-        <span class="attrib-long">個人非營利練習</span>
-      </footer>
+      <div class="glass-pill speed-bar-pill" aria-label="列車時速與速限">
+        <div class="speed-readout">
+          <span id="hud-speed" class="speed-num">0</span>
+          <span class="speed-unit">km/h</span>
+        </div>
+        <div id="hud-limit" class="limit-circle" aria-label="目前速限">25</div>
+        <div class="speed-gauge" aria-hidden="true">
+          <div id="speed-fill" class="speed-fill"></div>
+          <div id="speed-limit-tick" class="speed-limit-tick"></div>
+        </div>
+        <span id="atp-badge" class="atp-badge" hidden>ATP</span>
+      </div>
+
+      <div class="attrib-mini">© OpenStreetMap contributors · 高雄輕軌十大熱門站精華線</div>
     </div>
 
-    <!-- 手機版專用：右下角「單拇指四分之一圓弧推桿」（↑加速 / N空檔 / ↓煞車 / 內側紅圓鈕 EB 緊急停） -->
-    <div id="thumb-arc" class="thumb-arc" role="group" aria-label="單手拇指加減速與緊急停圓弧推桿">
-      <svg id="thumb-arc-svg" class="thumb-arc-svg" viewBox="0 0 210 210" aria-hidden="true">
-        <!-- 外圈半透明底盤（僅覆蓋右下圓弧區） -->
-        <path d="M 196 196 L 196 18 A 178 178 0 0 0 18 196 Z" fill="rgba(11, 17, 24, 0.72)" stroke="rgba(255,255,255,0.14)" stroke-width="1.5"/>
-        <!-- 圓弧底軌（R=136，-174° 至 -96°） -->
-        <path id="arc-bg" d="M 60.7 181.8 A 136 136 0 0 1 181.8 60.7" fill="none" stroke="rgba(255,255,255,0.18)" stroke-width="24" stroke-linecap="round"/>
-        <!-- 動態進度弧（綠加速 / 橘煞車） -->
-        <path id="arc-fill" d="" fill="none" stroke="#34d06f" stroke-width="20" stroke-linecap="round"/>
-        <!-- 中央 N 空檔刻度線 -->
-        <line x1="88" y1="88" x2="112" y2="112" stroke="#ffffff" stroke-width="3" stroke-linecap="round"/>
-        <!-- 上方「↑ 加速」標示 -->
-        <text x="168" y="36" fill="#7cf0a7" font-size="13.5" font-weight="900" text-anchor="middle">↑ 加速</text>
-        <!-- 左下「↓ 煞車」標示 -->
-        <text x="34" y="186" fill="#ffcf6e" font-size="13" font-weight="900" text-anchor="middle">↓ 煞</text>
-        <!-- 寬大透明觸控感應弧帶（好拖不漏按） -->
-        <path id="thumb-arc-hit" d="M 60.7 181.8 A 136 136 0 0 1 181.8 60.7" fill="none" stroke="transparent" stroke-width="56" stroke-linecap="round" style="cursor:pointer;"/>
-        <!-- 拇指拖曳圓鈕 -->
-        <g id="arc-knob" transform="translate(99.8, 99.8)" pointer-events="none">
-          <circle r="17" fill="#13222b" stroke="#34d06f" stroke-width="3.5"/>
-          <circle r="6" fill="#ffffff"/>
-        </g>
-      </svg>
-      <!-- 可直接點擊一鍵回空檔的 N 標籤按鈕 -->
-      <button id="btn-arc-n" type="button" class="arc-n-btn" aria-label="切換空檔 N">N</button>
-      <!-- 即時檔位小膠囊 -->
-      <div id="arc-readout" class="arc-readout" aria-live="polite">N</div>
-      <!-- 內側右下圓角大紅緊急停 EB 按鈕 -->
-      <button id="btn-arc-eb" type="button" class="arc-eb-btn" aria-label="緊急停 EB">
-        <span>EB</span>
-        <small>急停</small>
+    <!-- ⑤ 右下角：情境互動鍵（警鈴 + 車門） -->
+    <div class="hud-br">
+      <button id="btn-bell" type="button" class="action-pill bell-pill" aria-label="鳴放警鈴 (Space)">
+        <span aria-hidden="true">🔔</span>
+        <span>警鈴</span>
+        <kbd>Space</kbd>
+      </button>
+      <button id="btn-door" type="button" class="action-pill door-pill" disabled aria-label="開關車門（停妥於月台內可操作）">
+        <span aria-hidden="true">🚪</span>
+        <span>車門</span>
       </button>
     </div>
   </main>
@@ -343,34 +219,89 @@
       <div class="badge-lrt big">十大熱門站精華線</div>
       <h1>高雄輕軌司機員模擬器</h1>
       <div id="boot-loading">
-        <p id="boot-status">正在建置 10 座高雄地標站台與模組化 3D 街景…</p>
+        <p id="boot-status">正在載入 Blender 5 節 Citadis 305 列車與 10 座地標站台…</p>
         <div class="boot-progress"><div id="boot-bar" class="boot-bar"></div></div>
       </div>
       <div id="start-setup" class="start-setup" hidden>
         <div class="dir-toggle-row" role="group" aria-label="選擇行駛方向">
-          <button id="start-dir-cw" type="button" class="dir-toggle-btn is-active" data-dir="1" aria-pressed="true">↻ 順行（C3 ➔ C27）</button>
-          <button id="start-dir-ccw" type="button" class="dir-toggle-btn" data-dir="-1" aria-pressed="false">↺ 逆行（C27 ➔ C3）</button>
+          <button id="start-dir-cw" type="button" class="dir-toggle-btn is-active" data-dir="1" aria-pressed="true">↻ 順行（C3 → C27）</button>
+          <button id="start-dir-ccw" type="button" class="dir-toggle-btn" data-dir="-1" aria-pressed="false">↺ 逆行（C27 → C3）</button>
         </div>
         <div id="start-station-grid" class="station-grid start-station-grid" role="list"></div>
         <button id="btn-start-drive" type="button" class="dlg-btn primary start-drive-btn">🚆 開始發車</button>
       </div>
-      <p class="boot-hint">桌機：<kbd>A</kbd>/<kbd>D</kbd> 切換檔位 · <kbd>W</kbd>/<kbd>S</kbd> 與滾輪 ±5%（按住 Shift ±1%）· <kbd>X</kbd> 惰行 · <kbd>E</kbd> 急煞 · <kbd>Space</kbd> 警鈴</p>
+      <p class="boot-hint">操作：<kbd>W</kbd>/<kbd>S</kbd> 推桿（或左側滑動）· <kbd>Space</kbd> 警鈴 · <kbd>E</kbd> 急煞 · <kbd>C</kbd> 視角</p>
     </div>
   </div>
+
+  <!-- 原生 Modal：⚙ 設定面板（收納畫質、選站、測試漫遊、限速輔助、F/R 換向、窗框、音效、說明、重來） -->
+  <dialog id="settings-dialog" class="settings-dialog" aria-labelledby="settings-title" closedby="any">
+    <div class="dialog-inner">
+      <div class="settings-head">
+        <h1 id="settings-title">⚙ 系統設定</h1>
+        <form method="dialog"><button value="close" class="dlg-close-btn" aria-label="關閉設定">✕</button></form>
+      </div>
+
+      <div class="settings-list">
+        <div class="setting-row">
+          <span>畫質檔次</span>
+          <div id="quality-group" class="seg-inline" role="group" aria-label="切換畫質檔次">
+            <button type="button" class="seg-opt is-active" data-q="high" aria-pressed="true">最高</button>
+            <button type="button" class="seg-opt" data-q="medium" aria-pressed="false">次高</button>
+            <button type="button" class="seg-opt" data-q="low" aria-pressed="false">一般</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <span>行駛方向（F / R 換向）</span>
+          <div class="seg-inline" role="group" aria-label="前進後退方向開關">
+            <button id="btn-dir-f" type="button" class="seg-opt is-active" aria-pressed="true">F 前進</button>
+            <button id="btn-dir-r" type="button" class="seg-opt" aria-pressed="false">R 倒車</button>
+          </div>
+        </div>
+        <div id="reverser-lock-hint" class="setting-hint" hidden>行進中（&gt; 0.1 km/h）已鎖定 F / R 換向</div>
+
+        <div class="setting-row">
+          <span>測試漫遊（自動巡航 42 km/h）</span>
+          <button id="btn-test-mode" type="button" class="toggle-opt" aria-pressed="false">關</button>
+        </div>
+
+        <div class="setting-row">
+          <span>限速輔助（自動貼齊速限）</span>
+          <button id="btn-assist" type="button" class="toggle-opt" aria-pressed="false">關</button>
+        </div>
+
+        <div class="setting-row">
+          <span>駕駛室窗框與雨刷</span>
+          <button id="btn-cab-frame" type="button" class="toggle-opt is-on" aria-pressed="true">開</button>
+        </div>
+
+        <div class="setting-row">
+          <span>音效（馬達 / 警鈴 / 警示）</span>
+          <button id="btn-audio" type="button" class="toggle-opt is-on" aria-pressed="true">🔊 音效：開</button>
+        </div>
+
+        <div class="settings-actions">
+          <button id="btn-open-stations" type="button" class="dlg-btn secondary">🚉 選站 / 跳站</button>
+          <button id="btn-reset-top" type="button" class="dlg-btn secondary">↺ 本站重來</button>
+          <button id="btn-open-info" type="button" class="dlg-btn secondary">ℹ 操作說明</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
 
   <!-- 原生 Modal：十大車站「自由選站 / 跳站」 -->
   <dialog id="station-dialog" class="station-dialog" aria-labelledby="station-dlg-title" closedby="any">
     <div class="dialog-inner">
       <div class="result-badge-row">
         <span class="badge-lrt">自由跳站</span>
-        <button id="btn-skip-next" type="button" class="chip-btn is-accent">⏭ 直接跳至下一站</button>
+        <button id="btn-skip-next" type="button" class="glass-btn is-accent">⏭ 直接跳至下一站</button>
       </div>
       <div class="dir-toggle-row dlg-dir-row" role="group" aria-label="切換行駛方向">
-        <button id="dlg-dir-cw" type="button" class="dir-toggle-btn is-active" data-dir="1" aria-pressed="true">↻ 順行（C3 ➔ C27）</button>
-        <button id="dlg-dir-ccw" type="button" class="dir-toggle-btn" data-dir="-1" aria-pressed="false">↺ 逆行（C27 ➔ C3）</button>
+        <button id="dlg-dir-cw" type="button" class="dir-toggle-btn is-active" data-dir="1" aria-pressed="true">↻ 順行（C3 → C27）</button>
+        <button id="dlg-dir-ccw" type="button" class="dir-toggle-btn" data-dir="-1" aria-pressed="false">↺ 逆行（C27 → C3）</button>
       </div>
-      <h1 id="station-dlg-title">選擇發車站點（可跳過任意車站）</h1>
-      <p class="result-tip">點選任一車站即可立即切到該站月台發車，自由體驗摩天輪、愛河灣高架橋、大港橋、龍貓隧道或樹洞月台！</p>
+      <h1 id="station-dlg-title">選擇發車站點</h1>
       <div id="station-grid" class="station-grid" role="list"></div>
       <form method="dialog" class="dialog-actions">
         <button value="close" class="dlg-btn secondary" autofocus>關閉</button>
@@ -392,31 +323,13 @@
         <div><dt>乘客舒適度</dt><dd id="res-comfort">100%</dd></div>
         <div><dt>已完成站數</dt><dd id="res-bells">1 / 10</dd></div>
         <div><dt>超速警告</dt><dd id="res-overspeed">0 次</dd></div>
-        <div><dt>綜合評分</dt><dd id="res-score">100</dd></div>
+        <div><dt>綜合評分</dt><dd id="res-score">1000</dd></div>
       </dl>
-      <p id="res-tip" class="result-tip">車門已完成上下客！準備發車前往下一站，或隨時跳過幾站前往想看的地標。</p>
+      <p id="res-tip" class="result-tip">車門已完成上下客！準備發車前往下一站。</p>
       <form method="dialog" class="dialog-actions">
-        <button value="pick" class="dlg-btn secondary">🚉 跳過幾站／選站</button>
+        <button value="pick" class="dlg-btn secondary">🚉 選站 / 跳站</button>
         <button value="restart" class="dlg-btn secondary">重開本段</button>
-        <button id="res-btn-next" value="continue" class="dlg-btn primary" autofocus>繼續前往下一站 ➔</button>
-      </form>
-    </div>
-  </dialog>
-
-  <!-- 原生 Modal：重大事故立即停駛 — YOU ARE FIRED. -->
-  <dialog id="fired-dialog" class="fired-dialog" aria-labelledby="fired-title" closedby="none">
-    <div class="dialog-inner fired-inner">
-      <div class="fired-stamp" aria-hidden="true">DISMISSED</div>
-      <h1 id="fired-title" class="fired-headline">YOU ARE FIRED.</h1>
-      <p id="fired-reason" class="fired-reason">重大安全事故：立即停駛</p>
-      <dl class="result-grid fired-stats">
-        <div><dt>事故里程</dt><dd id="fired-pos">s=0m</dd></div>
-        <div><dt>當時車速</dt><dd id="fired-speed">0 km/h</dd></div>
-        <div><dt>乘客舒適度</dt><dd id="fired-comfort">0%</dd></div>
-        <div><dt>怨氣抱怨</dt><dd id="fired-complaints">0 次</dd></div>
-      </dl>
-      <form method="dialog" class="dialog-actions">
-        <button value="retry" class="dlg-btn danger" autofocus>再給我一次機會（從 C28 重來）</button>
+        <button id="res-btn-next" value="continue" class="dlg-btn primary" autofocus>繼續前往下一站 →</button>
       </form>
     </div>
   </dialog>
@@ -424,24 +337,23 @@
   <!-- 原生 Modal：資料來源與操作說明 -->
   <dialog id="info-dialog" aria-labelledby="info-title" closedby="any">
     <div class="dialog-inner">
-      <h1 id="info-title">操作說明與十大車站架構</h1>
+      <h1 id="info-title">操作說明與資料來源</h1>
       <div class="info-scroll">
-        <h2>十大超人氣車站精華線（支援自由跳站）</h2>
+        <h2>鍵盤與觸控操作</h2>
         <ul>
-          <li><strong>自由跳站／連續營運</strong>：可從 <code>C3 前鎮之星</code> 一路開到 <code>C27 灣仔內</code>，或隨時點選上方 <strong>「🚉 選站 / 跳站」</strong> 直接跳過中間站、體驗摩天輪、愛河灣高架橋、大港橋、龍貓隧道、愛河之心或樹洞月台。</li>
-          <li><strong>模組化即時 3D</strong>：依真實輕軌彎道半徑與高架坡度設計（非實體相鄰連接），沿線採模組化街景並為 10 座超人氣站台獨立建置高雄地標，手機與桌機皆可秒開流暢駕駛。</li>
+          <li><strong>直立主控推桿</strong>：左側上下拖曳滑鼠／單指滑動，或點擊 <code>P4–B4</code> 段位鈕、<code>EB</code> 急煞鍵。鍵盤 <kbd>W</kbd>/<kbd>S</kbd>（或方向鍵）上下調整（按住 <kbd>Shift</kbd> 為微調）、<kbd>A</kbd>/<kbd>D</kbd> 切換段位、<kbd>X</kbd> 回 <code>N</code> 惰行、<kbd>E</kbd> 緊急煞車。</li>
+          <li><strong>情境互動</strong>：<kbd>Space</kbd> 鳴放雙響警鈴（接近路口或計程車闖入時提前鳴鈴加分 +10）；停妥於月台範圍（速度 0）後點右下 <strong>🚪 車門</strong> 開門結算。</li>
+          <li><strong>視角與倍速</strong>：<kbd>C</kbd> 循環切換 <code>駕駛座 / 車頭 / 側視 / 尾端 / 車廂</code>；右上 <code>1x / 2x / 3x</code> 僅調整模擬時間步長，不會扭曲真實時速。</li>
         </ul>
-        <h2>真實操作與安全守則</h2>
+        <h2>超速防護與動態舒適度</h2>
         <ul>
-          <li><strong>無段主控推桿</strong>：支援 <kbd>A</kbd>/<kbd>D</kbd> 直接切換離散檔位（<code>EB</code>～<code>P4</code>）、<kbd>W</kbd>/<kbd>S</kbd> 與<strong>滑鼠滾輪 ±5% 微調（按住 <kbd>Shift</kbd> 為 ±1%，過 <code>N</code> 點吸附、不會誤觸 <code>EB</code>）</strong>、<kbd>X</kbd> 回 <code>N</code> 惰行、<kbd>E</kbd> 急煞 <code>EB</code>、<kbd>Space</kbd> 雙響叮噹警鈴。</li>
-          <li><strong>限速輔助與 +5 km/h 容許帶</strong>：預設關閉輔助（可飆至 70 km/h）；限速線右側有 <strong>+5 km/h 黃色寬容帶</strong>不警告、不扣分。</li>
-          <li><strong>3D 專用五態白燈號誌與 AR 框</strong>：接近平交路口時，實體 3D 號誌柱與 AR 動態框同步顯示五態白燈（橫線停／閃三角感應／固三角準備／直線行／閃直快停），並有車輛搶快闖入事件考驗急煞。</li>
-          <li><strong>F / R 慢速倒車</strong>：完全停妥（<code>0 km/h</code>）後可切換 <code>R 退</code>（限速 <code>5 km/h</code>）微調對位。</li>
+          <li>實車極速上限 <strong>70 km/h</strong>；超過速限 <strong>+5 km/h</strong> 時速限圈閃紅並泛紅警告，持續嚴重超速將觸發 <strong>ATP 自動減速</strong>。</li>
+          <li>舒適度依 <strong>Jerk（急加減速變化率）、超速震動、過彎離心力與 EB 急煞</strong> 累積扣除，僅在速限內平順駕駛時緩慢回復。</li>
         </ul>
-        <h2>資料來源與說明</h2>
+        <h2>資料來源與未測項目</h2>
         <ul>
-          <li>路線參考 <strong>OpenStreetMap</strong>（<code>© OpenStreetMap contributors</code>）與高雄環狀輕軌公開站點特色；模組化街景建築採素雅現代造型，不含路人、車牌、電話或住戶資訊。</li>
-          <li><strong>未測試項目</strong>：尚未於實體 iOS／Android 手機實機測試觸控與音效自動解鎖。</li>
+          <li>路線參考 <strong>OpenStreetMap</strong>（<code>© OpenStreetMap contributors</code>）與高雄環狀輕軌公開站點特色；3D 列車為 Blender 建置之 5 節 Alstom Citadis 305 模型。</li>
+          <li><strong>未測試項目</strong>：尚未於實體 iOS／Android 手機實機測試觸控手感與音效解鎖。</li>
         </ul>
       </div>
       <form method="dialog" class="dialog-actions">
@@ -453,7 +365,7 @@
   <script>
     if (location.protocol === "file:") {
       const s = document.getElementById("boot-status");
-      if (s) s.textContent = "無法直接雙擊開啟 index.html（瀏覽器會擋 ES Module 與封包載入）。請改開 http://127.0.0.1:8765 或雙擊資料夾中的「啟動模擬器.bat」。";
+      if (s) s.textContent = "無法直接雙擊開啟 index.html（瀏覽器會擋 ES Module）。請改開 http://127.0.0.1:8765 或使用線上部署連結。";
     }
   </script>
   <script type="module" src="./app.js"></script>

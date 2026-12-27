@@ -172,7 +172,7 @@ export function buildModularWorld(scene, signals) {
 
   // 3. 雙向鋼軌（本車軌道 0m + 對向軌道 -5.35m，留出島式月台淨空，絕不穿模！）
   const railMat = new THREE.MeshStandardMaterial({
-    color: 0x86929b,
+    color: 0x8d99a3,
     metalness: 0.85,
     roughness: 0.22,
     envMapIntensity: 1.35,
@@ -185,6 +185,34 @@ export function buildModularWorld(scene, signals) {
     railMesh.receiveShadow = true;
     worldGroup.add(railMesh);
   }
+
+  // 3B. 地面草皮軌道嵌入式混凝土枕木墊塊（高效率 InstancedMesh，每 1.35m 一支，避開高架與路口黃墊）
+  const sleeperList = [];
+  for (let s = 4; s < TOTAL_LENGTH - 4; s += 1.35) {
+    if (s > 1898 && s < 2722) continue;
+    if (isNearCrossing(s, signals, 1.5)) continue;
+    sleeperList.push(s);
+  }
+  const sleeperGeo = new THREE.BoxGeometry(2.15, 0.04, 0.26);
+  const sleeperMat = new THREE.MeshLambertMaterial({ color: 0xc2c7bf });
+  const sleeperInst = new THREE.InstancedMesh(sleeperGeo, sleeperMat, sleeperList.length * 2);
+  sleeperInst.receiveShadow = true;
+  const slDummy = new THREE.Object3D();
+  sleeperList.forEach((s, idx) => {
+    const pose = getPoseAtS(s);
+    // 順行軌 (0m)
+    slDummy.position.set(pose.pos.x, 0.035, pose.pos.z);
+    slDummy.rotation.set(0, pose.yaw, 0);
+    slDummy.scale.set(1, 1, 1);
+    slDummy.updateMatrix();
+    sleeperInst.setMatrixAt(idx * 2, slDummy.matrix);
+    // 逆行軌 (-5.35m)
+    const pCcw = pose.pos.clone().addScaledVector(pose.right, -5.35);
+    slDummy.position.set(pCcw.x, 0.035, pCcw.z);
+    slDummy.updateMatrix();
+    sleeperInst.setMatrixAt(idx * 2 + 1, slDummy.matrix);
+  });
+  worldGroup.add(sleeperInst);
 
   // 4. 伴行柏油車道（顆粒瀝青 + 磨損車轍 + 白色虛線，接收陰影）
   const roadTex = makeAsphaltRoadTexture();
@@ -357,7 +385,32 @@ export function buildModularWorld(scene, signals) {
     yellowPad.position.set(padC.x, 0.045, padC.z);
     worldGroup.add(yellowPad);
 
-    // 白色停止線
+    // 右側伴行車道與左側車道白色斑馬線（提升高雄平交路口辨識度）
+    const zebraGeo = new THREE.PlaneGeometry(0.55, 2.8);
+    for (const zSide of [1, -1]) {
+      const zS = zSide === 1 ? sig.stopS - 1.6 : sig.sEnd + 1.6;
+      const pZ = getPoseAtS(zS);
+      for (let off = 4.0; off <= 12.6; off += 1.35) {
+        const stripe = new THREE.Mesh(zebraGeo, stopLineMat);
+        stripe.rotation.x = -Math.PI / 2;
+        stripe.rotation.z = pZ.yaw;
+        const sp = pZ.pos.clone().addScaledVector(pZ.right, off);
+        stripe.position.set(sp.x, 0.052, sp.z);
+        worldGroup.add(stripe);
+      }
+      if (zS < 1010 || (zS > 2720 && zS < 3250) || zS > 4130) {
+        for (let off = -16.6; off <= -9.2; off += 1.35) {
+          const stripe = new THREE.Mesh(zebraGeo, stopLineMat);
+          stripe.rotation.x = -Math.PI / 2;
+          stripe.rotation.z = pZ.yaw;
+          const sp = pZ.pos.clone().addScaledVector(pZ.right, off);
+          stripe.position.set(sp.x, 0.052, sp.z);
+          worldGroup.add(stripe);
+        }
+      }
+    }
+
+    // 順行白色停止線（0m 軌）
     const pStop = getPoseAtS(sig.stopS);
     const stopBar = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 0.55), stopLineMat);
     stopBar.rotation.x = -Math.PI / 2;
@@ -365,36 +418,57 @@ export function buildModularWorld(scene, signals) {
     stopBar.position.set(pStop.pos.x, 0.055, pStop.pos.z);
     worldGroup.add(stopBar);
 
-    // 3D 實體專用號誌燈柱（右側 2.2m，高 3.8m）
-    const pPole = getPoseAtS(sig.stopS + 1.5);
-    const poleGroup = new THREE.Group();
-    const basePos = pPole.pos.clone().addScaledVector(pPole.right, 2.25);
-    poleGroup.position.copy(basePos);
-    poleGroup.rotation.y = pPole.yaw;
+    // 逆行白色停止線（-5.35m 軌）
+    const pStopCcw = getPoseAtS(sig.sEnd);
+    const stopBarCcw = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 0.55), stopLineMat);
+    stopBarCcw.rotation.x = -Math.PI / 2;
+    stopBarCcw.rotation.z = pStopCcw.yaw;
+    const stopPosCcw = pStopCcw.pos.clone().addScaledVector(pStopCcw.right, -5.35);
+    stopBarCcw.position.set(stopPosCcw.x, 0.055, stopPosCcw.z);
+    worldGroup.add(stopBarCcw);
 
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 3.8, 8), poleMat);
-    pole.position.y = 1.9;
-    poleGroup.add(pole);
+    // 建立雙向各一支 3D 專用號誌燈柱（只面向各自方向來車，絕不再框到對向背面！）
+    const buildDirSignalPole = (dir, poleS, rightOffset) => {
+      const pPole = getPoseAtS(poleS);
+      const poleGroup = new THREE.Group();
+      const basePos = pPole.pos.clone().addScaledVector(pPole.right, rightOffset);
+      poleGroup.position.copy(basePos);
+      poleGroup.rotation.y = dir === 1 ? pPole.yaw : pPole.yaw + Math.PI;
 
-    const head = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.92, 0.28), boxMat);
-    head.position.set(0, 3.65, 0);
-    poleGroup.add(head);
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 3.8, 8), poleMat);
+      pole.position.y = 1.9;
+      poleGroup.add(pole);
 
-    // 發光燈面（水平條＋垂直條＋三角形，由主程式即時切燈號！）
-    const matHor = new THREE.MeshBasicMaterial({ color: 0xffffff });
-    const matVer = new THREE.MeshBasicMaterial({ color: 0x22262a });
-    const matTri = new THREE.MeshBasicMaterial({ color: 0x22262a });
-    const mHor = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 0.09), matHor);
-    mHor.position.set(0, 3.48, 0.15);
-    const mVer = new THREE.Mesh(new THREE.PlaneGeometry(0.09, 0.36), matVer);
-    mVer.position.set(0, 3.52, 0.155);
-    const mTri = new THREE.Mesh(new THREE.CircleGeometry(0.11, 3), matTri);
-    mTri.position.set(0, 3.88, 0.15);
-    mTri.rotation.z = Math.PI / 2;
-    poleGroup.add(mHor, mVer, mTri);
-    worldGroup.add(poleGroup);
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.92, 0.28), boxMat);
+      head.position.set(0, 3.65, 0);
+      poleGroup.add(head);
 
-    signalMeshes.push({ sig, matHor, matVer, matTri, worldHeadPos: basePos.clone().add(new THREE.Vector3(0, 3.65, 0)) });
+      // 發光燈面（水平條＋垂直條＋三角形，由主程式即時切燈號！）
+      const matHor = new THREE.MeshBasicMaterial({ color: 0xffffff });
+      const matVer = new THREE.MeshBasicMaterial({ color: 0x22262a });
+      const matTri = new THREE.MeshBasicMaterial({ color: 0x22262a });
+      const mHor = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 0.09), matHor);
+      mHor.position.set(0, 3.48, 0.15);
+      const mVer = new THREE.Mesh(new THREE.PlaneGeometry(0.09, 0.36), matVer);
+      mVer.position.set(0, 3.52, 0.155);
+      const mTri = new THREE.Mesh(new THREE.CircleGeometry(0.11, 3), matTri);
+      mTri.position.set(0, 3.88, 0.15);
+      mTri.rotation.z = Math.PI / 2;
+      poleGroup.add(mHor, mVer, mTri);
+      worldGroup.add(poleGroup);
+
+      signalMeshes.push({
+        sig,
+        dir,
+        matHor,
+        matVer,
+        matTri,
+        worldHeadPos: basePos.clone().add(new THREE.Vector3(0, 3.65, 0)),
+      });
+    };
+
+    buildDirSignalPole(1, sig.stopS + 1.5, 2.25);   // 順行專用（右側 +2.25m）
+    buildDirSignalPole(-1, sig.sEnd - 1.5, -7.60);  // 逆行專用（逆行右側 -7.60m）
   }
 
   // 8. 模組化行道樹庫（普通路樹、大順路雨豆樹、美術館「龍貓隧道」小葉欖仁拱頂！）

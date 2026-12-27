@@ -14,6 +14,7 @@ import {
 import { buildModularWorld } from "./modules/scenery.js";
 import { buildAllHeroStations } from "./modules/stations.js";
 import { createCityTraffic } from "./modules/traffic.js";
+import { createPlayerTrain } from "./modules/player_train.js";
 
 // ---------- Fallbacks for older browsers ----------
 if (!("closedBy" in HTMLDialogElement.prototype)) {
@@ -176,6 +177,11 @@ class LrtTop10Simulator {
     this.jerk = 0.0;
     this.handleVal = 0; // -125 (EB) .. 0 (N) .. +100 (P4)
     this.limitAssist = false;
+    this.cameraMode = "front"; // front | left | right | top | back | cabin
+    this.qualityLevel = "high"; // high | medium | low
+    this.testMode = false;
+    this.testSpeedMul = 1; // 1 | 2 | 3
+    this.bufferWarned = false;
 
     // 評分與安全狀態
     this.comfort = 100.0;
@@ -377,7 +383,8 @@ class LrtTop10Simulator {
     );
     envSun.position.set(12, 14, 6);
     envScene.add(envTop, envSun);
-    this.scene.environment = pmrem.fromScene(envScene, 0.04).texture;
+    this.envTex = pmrem.fromScene(envScene, 0.04).texture;
+    this.scene.environment = this.envTex;
     pmrem.dispose();
 
     this.camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.3, 5200);
@@ -403,10 +410,11 @@ class LrtTop10Simulator {
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    // 建置模組化街景、10 座特色地標站台與動態城市車流
+    // 建置模組化街景、10 座特色地標站台、動態城市車流與玩家 3D 列車（含 8 位車廂乘客）
     this.world = buildModularWorld(this.scene, this.signals);
     this.heroStations = buildAllHeroStations(this.scene);
     this.traffic = createCityTraffic(this.scene);
+    this.playerTrain = createPlayerTrain(this.scene);
 
     // 動態闖入 3D 黃色計程車
     this.taxiMesh = this.build3dTaxi();
@@ -414,7 +422,123 @@ class LrtTop10Simulator {
     this.scene.add(this.taxiMesh);
 
     this.resize();
+    this.applyQuality(isCoarse ? "medium" : "high", false);
     window.addEventListener("resize", () => this.resize());
+  }
+
+  // ---------- 6 種視角切換 ----------
+  setCameraMode(mode) {
+    const valid = ["front", "left", "right", "top", "back", "cabin"];
+    if (!valid.includes(mode)) return;
+    this.cameraMode = mode;
+    document.querySelectorAll("#cam-bar .cam-btn").forEach((b) => {
+      const on = b.dataset.cam === mode;
+      b.classList.toggle("is-active", on);
+      b.setAttribute("aria-pressed", String(on));
+    });
+    const labels = {
+      front: "往前（駕駛室）",
+      left: "往左看景觀／月台",
+      right: "往右看地標／街景",
+      top: "上方俯視列車",
+      back: "往後回望軌道",
+      cabin: "車廂內 8 位乘客",
+    };
+    this.showToast(`📷 視角：${labels[mode]}`, 1.4);
+  }
+
+  // ---------- 3 檔畫質切換（最高 / 次高 / 一般） ----------
+  applyQuality(level, announce = true) {
+    if (!["high", "medium", "low"].includes(level)) return;
+    this.qualityLevel = level;
+    const dprMax = level === "high" ? 2 : (level === "medium" ? 1.5 : 1);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprMax));
+
+    if (level === "high") {
+      this.renderer.shadowMap.enabled = true;
+      this.sunLight.castShadow = true;
+      this.sunLight.shadow.mapSize.set(2048, 2048);
+      if (this.sunLight.shadow.map) { this.sunLight.shadow.map.dispose(); this.sunLight.shadow.map = null; }
+      this.scene.environment = this.envTex;
+      if (this.world.leafCardInstA) this.world.leafCardInstA.visible = true;
+      if (this.world.leafCardInstB) this.world.leafCardInstB.visible = true;
+      if (this.world.skyMat) this.world.skyMat.uniforms.uTime.value = this.world.skyMat.uniforms.uTime.value;
+      this.scene.fog.density = 0.00105;
+      this.traffic.setDensity("high");
+    } else if (level === "medium") {
+      this.renderer.shadowMap.enabled = true;
+      this.sunLight.castShadow = true;
+      this.sunLight.shadow.mapSize.set(1024, 1024);
+      if (this.sunLight.shadow.map) { this.sunLight.shadow.map.dispose(); this.sunLight.shadow.map = null; }
+      this.scene.environment = this.envTex;
+      if (this.world.leafCardInstA) this.world.leafCardInstA.visible = true;
+      if (this.world.leafCardInstB) this.world.leafCardInstB.visible = false;
+      this.scene.fog.density = 0.00125;
+      this.traffic.setDensity("medium");
+    } else {
+      this.renderer.shadowMap.enabled = false;
+      this.sunLight.castShadow = false;
+      this.scene.environment = null;
+      if (this.world.leafCardInstA) this.world.leafCardInstA.visible = false;
+      if (this.world.leafCardInstB) this.world.leafCardInstB.visible = false;
+      this.scene.fog.density = 0.00155;
+      this.traffic.setDensity("low");
+    }
+
+    document.querySelectorAll("#quality-group .seg-btn").forEach((b) => {
+      const on = b.dataset.q === level;
+      b.classList.toggle("is-active", on);
+      b.setAttribute("aria-pressed", String(on));
+    });
+    if (announce) {
+      const names = {
+        high: "最高畫質（2048 陰影 / 環境反射 / 全車流）",
+        medium: "次高畫質（1024 陰影 / 平衡車流）",
+        low: "一般畫質（無陰影 / 省電高幀率）",
+      };
+      this.showToast(`🎨 ${names[level]}`, 2.0);
+    }
+  }
+
+  // ---------- 測試漫遊模式（無視紅燈/闖入/扣分/彈窗，1× / 2× / 3×） ----------
+  setTestMode(on) {
+    this.testMode = Boolean(on);
+    const btn = document.getElementById("btn-test-mode");
+    const grp = document.getElementById("speed-mul-group");
+    if (btn) {
+      btn.classList.toggle("is-test-on", this.testMode);
+      btn.setAttribute("aria-pressed", String(this.testMode));
+      btn.textContent = this.testMode ? "⏹ 測試漫遊：開" : "▶ 測試漫遊：關";
+    }
+    if (grp) grp.hidden = !this.testMode;
+
+    if (this.testMode) {
+      this.direction = 1;
+      this.syncReverserUi();
+      this.hazard.active = false;
+      this.taxiMesh.visible = false;
+      this.stationSettled = false;
+      this.overshootWarned = false;
+      this.arrivalPending = false;
+      this.started = true;
+      this.showToast(`🚀 測試漫遊啟動（${this.testSpeedMul}× 倍速）：自動往前巡航全線 10 站`, 2.6);
+    } else {
+      this.testSpeedMul = 1;
+      this.syncSpeedMulUi();
+      this.showToast("已關閉測試漫遊模式，恢復手動駕駛", 1.8);
+    }
+  }
+
+  setTestSpeedMul(mul) {
+    this.testSpeedMul = mul;
+    this.syncSpeedMulUi();
+    this.showToast(`⏩ 巡航倍速：${mul}×`, 1.2);
+  }
+
+  syncSpeedMulUi() {
+    document.querySelectorAll("#speed-mul-group .seg-btn").forEach((b) => {
+      b.classList.toggle("is-active", Number(b.dataset.mul) === this.testSpeedMul);
+    });
   }
 
   resize() {
@@ -632,6 +756,37 @@ class LrtTop10Simulator {
 
     document.getElementById("btn-skip-next").addEventListener("click", () => this.skipToNextStation());
 
+    // 6 視角切換按鈕
+    document.querySelectorAll("#cam-bar .cam-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this.audio.playClick();
+        this.setCameraMode(btn.dataset.cam);
+      });
+    });
+
+    // 3 檔畫質切換按鈕
+    document.querySelectorAll("#quality-group .seg-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this.audio.playClick();
+        this.applyQuality(btn.dataset.q, true);
+      });
+    });
+
+    // 測試漫遊模式 & 1×/2×/3× 倍速切換
+    const btnTest = document.getElementById("btn-test-mode");
+    if (btnTest) {
+      btnTest.addEventListener("click", () => {
+        this.audio.playClick();
+        this.setTestMode(!this.testMode);
+      });
+    }
+    document.querySelectorAll("#speed-mul-group .seg-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this.audio.playClick();
+        this.setTestSpeedMul(Number(btn.dataset.mul));
+      });
+    });
+
     this.elBtnDirF.addEventListener("click", () => this.setDirection(1));
     this.elBtnDirR.addEventListener("click", () => this.setDirection(-1));
 
@@ -708,6 +863,17 @@ class LrtTop10Simulator {
       else if (e.code === "KeyE") { e.preventDefault(); this.setHandle(-125); }
       else if (e.code === "KeyF") { e.preventDefault(); this.setDirection(1); }
       else if (e.code === "KeyB") { e.preventDefault(); this.setDirection(-1); }
+      else if (e.code === "KeyC") {
+        e.preventDefault();
+        const order = ["front", "left", "right", "top", "back", "cabin"];
+        this.setCameraMode(order[(order.indexOf(this.cameraMode) + 1) % order.length]);
+      }
+      else if (e.code === "Digit1") this.setCameraMode("front");
+      else if (e.code === "Digit2") this.setCameraMode("left");
+      else if (e.code === "Digit3") this.setCameraMode("right");
+      else if (e.code === "Digit4") this.setCameraMode("top");
+      else if (e.code === "Digit5") this.setCameraMode("back");
+      else if (e.code === "Digit6") this.setCameraMode("cabin");
       else if (e.code === "Space") { e.preventDefault(); this.triggerBell(); }
       else if (e.code === "KeyR") { e.preventDefault(); this.jumpToStation(this.currentStationIdx, true); }
     });
@@ -890,7 +1056,7 @@ class LrtTop10Simulator {
       const dist = sig.stopS - this.s;
       if (!sig.passed && this.s > sig.stopS + 3.0) {
         sig.passed = true;
-        if (sig.state === "stop_bar" || sig.state === "confirm_flash") {
+        if (!this.testMode && (sig.state === "stop_bar" || sig.state === "confirm_flash")) {
           this.triggerSeriousWarning("闖越橫線紅燈", `於 ${sig.name} 未停等號誌`);
         }
       }
@@ -936,6 +1102,11 @@ class LrtTop10Simulator {
 
   // ---------- 動態計程車闖入事件 ----------
   updateHazard(dt) {
+    if (this.testMode) {
+      this.hazard.active = false;
+      this.taxiMesh.visible = false;
+      return;
+    }
     // 檢查是否接近任一設有闖入事件的路口
     if (!this.hazard.active) {
       for (const sig of this.signals) {
@@ -976,12 +1147,45 @@ class LrtTop10Simulator {
     }
   }
 
-  // ---------- 主物理迴圈（Citadis 305） ----------
+  // ---------- 主物理迴圈（Citadis 305 + 邊界止衝擋修復 + 測試漫遊倍速） ----------
   stepPhysics(dt) {
     if (this.dlgResult.open || this.dlgStation.open) {
       this.audio.updateMotor(0);
       return;
     }
+
+    // 測試漫遊模式：自動以 1×/2×/3× 倍速一路往前巡航全線，無干擾看遍 10 站！
+    if (this.testMode) {
+      const cruiseMs = (42 / 3.6) * this.testSpeedMul;
+      this.direction = 1;
+      this.speed += (cruiseMs - this.speed) * Math.min(1, dt * 4.0);
+      this.accel = 0;
+      this.jerk = 0;
+      this.s += this.speed * dt;
+      if (this.s >= TOTAL_LENGTH - 12) {
+        this.s = STATIONS[0].s + 2.0; // 開完自動循環回 C3 前鎮之星
+        this.currentStationIdx = 0;
+        this.targetStationIdx = 1;
+        this.showToast("🔄 已完成全線 10 站巡航，循環回到 C3 前鎮之星", 2.4);
+      }
+      // 自動更新目前經過的車站區段標題
+      for (let i = STATIONS.length - 1; i >= 0; i--) {
+        if (this.s >= STATIONS[i].s - 20) {
+          if (this.currentStationIdx !== i) {
+            this.currentStationIdx = i;
+            this.targetStationIdx = Math.min(STATIONS.length - 1, i + 1);
+            this.updateRouteHud();
+          }
+          break;
+        }
+      }
+      this.comfort = 100;
+      this.audio.updateMotor(Math.min(50, this.speed * 3.6));
+      this.camPitch = 0;
+      this.camShake = Math.sin(performance.now() * 0.02) * 0.008;
+      return;
+    }
+
     if (this.started) this.segmentElapsed += dt;
 
     const limitKmh = getSpeedLimitAtS(this.s, this.signals);
@@ -1020,7 +1224,36 @@ class LrtTop10Simulator {
       this.accel = 0;
     }
 
-    this.s = Math.max(4, Math.min(TOTAL_LENGTH - 8, this.s + this.direction * this.speed * dt));
+    const nextS = this.s + this.direction * this.speed * dt;
+    const minS = 4.0;
+    const maxS = TOTAL_LENGTH - 8.0;
+    if (nextS <= minS && this.direction === -1) {
+      // 抵達起點緩衝止衝擋：立刻歸零速度、加速度與推桿，不再出現假速度 5 km/h！
+      this.s = minS;
+      this.speed = 0;
+      this.accel = 0;
+      this.jerk = 0;
+      if (this.handleVal > 0) this.setHandle(0, false);
+      if (!this.bufferWarned) {
+        this.bufferWarned = true;
+        this.audio.playWarnBeep();
+        this.showToast("🛑 已抵達起點緩衝止衝擋，請切回【F 前進檔】", 3.0);
+      }
+    } else if (nextS >= maxS && this.direction === 1) {
+      this.s = maxS;
+      this.speed = 0;
+      this.accel = 0;
+      this.jerk = 0;
+      if (this.handleVal > 0) this.setHandle(0, false);
+      if (!this.bufferWarned) {
+        this.bufferWarned = true;
+        this.audio.playWarnBeep();
+        this.showToast("🛑 已抵達終點緩衝止衝擋，請重來或切【R 退】", 3.0);
+      }
+    } else {
+      this.s = nextS;
+      this.bufferWarned = false;
+    }
     const speedKmh = this.speed * 3.6;
     this.audio.updateMotor(speedKmh);
 
@@ -1040,7 +1273,7 @@ class LrtTop10Simulator {
     if (this.warningCooldown > 0) this.warningCooldown -= dt;
     if (this.complaintCooldown > 0) this.complaintCooldown -= dt;
 
-    if (speedKmh > limitKmh + 5.0 && this.overspeedCooldown <= 0) {
+    if (!this.testMode && speedKmh > limitKmh + 5.0 && this.overspeedCooldown <= 0) {
       this.overspeedCount += 1;
       this.overspeedCooldown = 3.0;
       this.score = Math.max(0, this.score - 5);
@@ -1119,16 +1352,54 @@ class LrtTop10Simulator {
     this.dlgResult.showModal();
   }
 
-  // ---------- 3D 攝影機、2D AR 號誌框與 HUD 更新 ----------
+  // ---------- 3D 攝影機（6 種視角）、2D AR 號誌框與 HUD 更新 ----------
   updateCameraAndRender(dt) {
     const pose = getPoseAtS(this.s);
-    // 駕駛室前擋風玻璃視角（軌面以上 2.15m）
-    const eye = pose.pos.clone().add(new THREE.Vector3(0, 2.15 + this.camShake, 0));
-    const lookTarget = getPoseAtS(Math.min(TOTAL_LENGTH, this.s + 22)).pos.clone();
-    lookTarget.y += 1.65 + this.camPitch * 0.28;
+    const eye = pose.pos.clone();
+    const lookTarget = pose.pos.clone();
+
+    if (this.cameraMode === "front") {
+      eye.y += 2.15 + this.camShake;
+      const ahead = getPoseAtS(Math.min(TOTAL_LENGTH, this.s + 22));
+      lookTarget.copy(ahead.pos);
+      lookTarget.y += 1.65 + this.camPitch * 0.28;
+    } else if (this.cameraMode === "left") {
+      eye.y += 2.15 + this.camShake;
+      eye.addScaledVector(pose.right, -0.8);
+      lookTarget.copy(eye).addScaledVector(pose.right, -28).addScaledVector(pose.tangent, 6);
+      lookTarget.y += 0.4;
+    } else if (this.cameraMode === "right") {
+      eye.y += 2.15 + this.camShake;
+      eye.addScaledVector(pose.right, 0.8);
+      lookTarget.copy(eye).addScaledVector(pose.right, 28).addScaledVector(pose.tangent, 6);
+      lookTarget.y += 0.4;
+    } else if (this.cameraMode === "top") {
+      // 從斜上方往下看著自己的綠白高雄輕軌列車！
+      eye.copy(pose.pos).addScaledVector(pose.tangent, -26).addScaledVector(pose.right, 10);
+      eye.y += 18;
+      lookTarget.copy(pose.pos).addScaledVector(pose.tangent, -6);
+      lookTarget.y += 1.8;
+    } else if (this.cameraMode === "back") {
+      // 往後回望剛離開的軌道與車站
+      eye.y += 2.3 + this.camShake;
+      const behind = getPoseAtS(Math.max(0, this.s - 22));
+      lookTarget.copy(behind.pos);
+      lookTarget.y += 1.8;
+    } else if (this.cameraMode === "cabin") {
+      // 車廂內看著 8 位隨慣性搖晃的 3D 乘客與窗外流動風景
+      eye.copy(pose.pos).addScaledVector(pose.tangent, -1.6).addScaledVector(pose.right, 0.06);
+      eye.y += 2.02;
+      lookTarget.copy(pose.pos).addScaledVector(pose.tangent, -8.5);
+      lookTarget.y += 1.48;
+    }
 
     this.camera.position.copy(eye);
     this.camera.lookAt(lookTarget);
+
+    // 更新玩家 3D 列車外觀／內裝顯示與 8 位乘客慣性傾斜
+    if (this.playerTrain) {
+      this.playerTrain.update(pose, this.accel, this.cameraMode);
+    }
 
     // 讓天空球與太陽陰影相機跟隨列車（像素對齊避免陰影閃爍！）
     this.world.skyDome.position.copy(eye);
@@ -1310,26 +1581,28 @@ class LrtTop10Simulator {
       this.elSigBox.hidden = true;
     }
 
-    // 畫面正中央大型醒目警告號誌（車輛闖入 > 超速 > 橫線紅燈逼近）
+    // 畫面正中央大型醒目警告號誌（測試模式中完全隱藏，專心看景！）
     let cwShow = false;
-    if (this.hazard.active && Math.abs(this.hazard.crossingS - this.s) < 65) {
-      cwShow = true;
-      this.elCenterWarn.classList.remove("is-amber");
-      this.elCwIcon.textContent = "🚕";
-      this.elCwTitle.textContent = "前方計程車闖入軌道！";
-      this.elCwSub.textContent = "請立即鳴鈴並煞車避讓（按 E 緊急煞車）";
-    } else if (speedKmh > limitKmh + 5.0) {
-      cwShow = true;
-      this.elCenterWarn.classList.remove("is-amber");
-      this.elCwIcon.textContent = "⚠";
-      this.elCwTitle.textContent = "超速警告";
-      this.elCwSub.textContent = `目前 ${Math.round(speedKmh)} km/h ／ 限速 ${limitKmh}（容許 ${limitKmh + 5}）`;
-    } else if (nextSig && (nextSig.state === "stop_bar" || nextSig.state === "confirm_flash") && nextSig.stopS - this.s < 42 && this.speed > 2.5) {
-      cwShow = true;
-      this.elCenterWarn.classList.add("is-amber");
-      this.elCwIcon.textContent = "🛑";
-      this.elCwTitle.textContent = `前方 ${nextSig.name} 橫線停止`;
-      this.elCwSub.textContent = `距停止線 ${(nextSig.stopS - this.s).toFixed(1)} m，請減速停等`;
+    if (!this.testMode) {
+      if (this.hazard.active && Math.abs(this.hazard.crossingS - this.s) < 65) {
+        cwShow = true;
+        this.elCenterWarn.classList.remove("is-amber");
+        this.elCwIcon.textContent = "🚕";
+        this.elCwTitle.textContent = "前方計程車闖入軌道！";
+        this.elCwSub.textContent = "請立即鳴鈴並煞車避讓（按 E 緊急煞車）";
+      } else if (speedKmh > limitKmh + 5.0) {
+        cwShow = true;
+        this.elCenterWarn.classList.remove("is-amber");
+        this.elCwIcon.textContent = "⚠";
+        this.elCwTitle.textContent = "超速警告";
+        this.elCwSub.textContent = `目前 ${Math.round(speedKmh)} km/h ／ 限速 ${limitKmh}（容許 ${limitKmh + 5}）`;
+      } else if (nextSig && (nextSig.state === "stop_bar" || nextSig.state === "confirm_flash") && nextSig.stopS - this.s < 42 && this.speed > 2.5) {
+        cwShow = true;
+        this.elCenterWarn.classList.add("is-amber");
+        this.elCwIcon.textContent = "🛑";
+        this.elCwTitle.textContent = `前方 ${nextSig.name} 橫線停止`;
+        this.elCwSub.textContent = `距停止線 ${(nextSig.stopS - this.s).toFixed(1)} m，請減速停等`;
+      }
     }
     this.elCenterWarn.hidden = !cwShow;
 

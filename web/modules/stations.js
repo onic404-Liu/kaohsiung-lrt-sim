@@ -47,14 +47,14 @@ function buildBasePlatform(st, accentColor = 0x22a055, canopyColor = 0xf0f4f5, w
   const matPillar = new THREE.MeshLambertMaterial({ color: 0xdce2e5 });
   const matAccent = new THREE.MeshLambertMaterial({ color: accentColor });
 
-  // 月台主體（位於本車左側 x = -2.35m，讓右側保持視野開闊，車尾向 +Z 延伸）
+  // 月台主體（島式月台位於 x = -2.60m，寬 2.5m -> [-3.85, -1.35]，與 0m 及 -5.35m 雙軌皆保留淨空不穿模）
   const deck = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.42, 38), matConcrete);
-  deck.position.set(-2.35, 0.21, 14);
+  deck.position.set(-2.6, 0.21, 14);
   g.add(deck);
 
   // 月台邊緣黃色警示線
   const edge = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.04, 38), matYellow);
-  edge.position.set(-1.18, 0.43, 14);
+  edge.position.set(-1.43, 0.43, 14);
   g.add(edge);
 
   // 軌道停止線白條（位於 z = 0，即精確停靠點 st.s）
@@ -68,8 +68,8 @@ function buildBasePlatform(st, accentColor = 0x22a055, canopyColor = 0xf0f4f5, w
 
   // 月台雨遮與立柱
   if (withCanopy) {
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.24, 30), matCanopy);
-    roof.position.set(-2.45, 3.65, 14);
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(2.7, 0.24, 30), matCanopy);
+    roof.position.set(-2.6, 3.65, 14);
     g.add(roof);
 
     for (let z = 2; z <= 26; z += 8) {

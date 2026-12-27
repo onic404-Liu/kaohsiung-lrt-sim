@@ -140,8 +140,8 @@ export function buildModularWorld(scene, signals) {
     roughness: 0.92,
     metalness: 0.0,
   });
-  const grassA = new THREE.Mesh(buildRibbonGeometry(0, 1905, 4.0, -5.6, 2.2, 0.02), grassTrackMat);
-  const grassB = new THREE.Mesh(buildRibbonGeometry(2715, TOTAL_LENGTH, 4.0, -5.6, 2.2, 0.02), grassTrackMat);
+  const grassA = new THREE.Mesh(buildRibbonGeometry(0, 1905, 4.0, -7.6, 2.2, 0.02), grassTrackMat);
+  const grassB = new THREE.Mesh(buildRibbonGeometry(2715, TOTAL_LENGTH, 4.0, -7.6, 2.2, 0.02), grassTrackMat);
   grassA.receiveShadow = true;
   grassB.receiveShadow = true;
   worldGroup.add(grassA, grassB);
@@ -162,15 +162,15 @@ export function buildModularWorld(scene, signals) {
     worldGroup.add(m);
   }
 
-  // 雙側緣石（暖灰水泥條，略微投陰影）
+  // 雙側緣石（暖灰水泥條，略微投陰影；左側加寬容納島式月台與對向軌道）
   const curbMat = new THREE.MeshLambertMaterial({ color: 0xcfd4d0 });
-  const curbL = new THREE.Mesh(buildExtrudedWall(0, TOTAL_LENGTH, 6, -5.75, 0, 0.22, 0.35), curbMat);
+  const curbL = new THREE.Mesh(buildExtrudedWall(0, TOTAL_LENGTH, 6, -7.75, 0, 0.22, 0.35), curbMat);
   const curbR = new THREE.Mesh(buildExtrudedWall(0, TOTAL_LENGTH, 6, 2.35, 0, 0.22, 0.35), curbMat);
   curbL.receiveShadow = true;
   curbR.receiveShadow = true;
   worldGroup.add(curbL, curbR);
 
-  // 3. 雙向鋼軌（高反光磨亮鋼軌，反射藍天環境光）
+  // 3. 雙向鋼軌（本車軌道 0m + 對向軌道 -5.35m，留出島式月台淨空，絕不穿模！）
   const railMat = new THREE.MeshStandardMaterial({
     color: 0x86929b,
     metalness: 0.85,
@@ -178,7 +178,7 @@ export function buildModularWorld(scene, signals) {
     envMapIntensity: 1.35,
   });
   const halfGauge = 0.7175;
-  const railOffsets = [-halfGauge, halfGauge, -3.5 - halfGauge, -3.5 + halfGauge];
+  const railOffsets = [-halfGauge, halfGauge, -5.35 - halfGauge, -5.35 + halfGauge];
   for (const rOff of railOffsets) {
     const rGeo = buildExtrudedWall(0, TOTAL_LENGTH, 3.0, rOff, 0.03, 0.11, 0.09);
     const railMesh = new THREE.Mesh(rGeo, railMat);
@@ -193,9 +193,9 @@ export function buildModularWorld(scene, signals) {
   const roadRanges = [
     [0, 1910, 6, 3.2, 13.5],
     [2710, TOTAL_LENGTH, 6, 3.2, 13.5],
-    [0, 1020, 6, -15.5, -6.4],
-    [2710, 3260, 6, -15.5, -6.4],
-    [4120, TOTAL_LENGTH, 6, -15.5, -6.4],
+    [0, 1020, 6, -17.5, -8.4],
+    [2710, 3260, 6, -17.5, -8.4],
+    [4120, TOTAL_LENGTH, 6, -17.5, -8.4],
   ];
   for (const [s0, s1, stp, l, r] of roadRanges) {
     const rm = new THREE.Mesh(buildRibbonGeometry(s0, s1, stp, l, r, 0.0), roadMat);
@@ -212,7 +212,7 @@ export function buildModularWorld(scene, signals) {
     lampPositions.push({ pos: p.pos.clone().addScaledVector(p.right, 14.0), yaw: p.yaw, side: 1 });
     const b = getBiomeAtS(s);
     if (b !== "harbor_expo" && b !== "harbor_cruise") {
-      lampPositions.push({ pos: p.pos.clone().addScaledVector(p.right, -16.0), yaw: p.yaw, side: -1 });
+      lampPositions.push({ pos: p.pos.clone().addScaledVector(p.right, -18.0), yaw: p.yaw, side: -1 });
     }
   }
   const lampPoleMat = new THREE.MeshLambertMaterial({ color: 0x8d99a2 });
@@ -243,14 +243,14 @@ export function buildModularWorld(scene, signals) {
   });
   worldGroup.add(lampPoleInst, lampArmInst, lampHeadInst);
 
-  // 5. 高架橋結構（C11 真愛碼頭跨愛河灣高架段 s=1900..2720，開啟陰影投射與接收）
+  // 5. 高架橋結構（C11 真愛碼頭跨愛河灣高架段 s=1900..2720，加寬容納島式月台與 -5.35m 對向軌道）
   const viaductMat = new THREE.MeshLambertMaterial({ color: 0xd4d9dd });
-  const viaductMesh = new THREE.Mesh(buildExtrudedWall(1900, 2720, 4, -1.7, -1.15, 1.15, 9.2), viaductMat);
+  const viaductMesh = new THREE.Mesh(buildExtrudedWall(1900, 2720, 4, -2.65, -1.15, 1.15, 11.2), viaductMat);
   viaductMesh.castShadow = true;
   viaductMesh.receiveShadow = true;
   worldGroup.add(viaductMesh);
   const railWallMat = new THREE.MeshLambertMaterial({ color: 0xe4e9ed });
-  const vWallL = new THREE.Mesh(buildExtrudedWall(1900, 2720, 4, -6.15, 0, 1.15, 0.32), railWallMat);
+  const vWallL = new THREE.Mesh(buildExtrudedWall(1900, 2720, 4, -8.1, 0, 1.15, 0.32), railWallMat);
   const vWallR = new THREE.Mesh(buildExtrudedWall(1900, 2720, 4, 2.75, 0, 1.15, 0.32), railWallMat);
   vWallL.castShadow = true;
   vWallL.receiveShadow = true;
@@ -269,7 +269,7 @@ export function buildModularWorld(scene, signals) {
   const pierInst = new THREE.InstancedMesh(pierGeo, pierMat, pierPositions.length);
   const dummy = new THREE.Object3D();
   pierPositions.forEach((p, idx) => {
-    const c = p.pos.clone().addScaledVector(p.right, -1.7);
+    const c = p.pos.clone().addScaledVector(p.right, -2.65);
     dummy.position.set(c.x, c.y * 0.5 - 0.5, c.z);
     dummy.rotation.set(0, 0, 0);
     dummy.scale.set(1, Math.max(0.2, c.y / 8.0), 1);
@@ -350,10 +350,10 @@ export function buildModularWorld(scene, signals) {
     worldGroup.add(crossRoad);
 
     // 軌道穿越黃色警戒鋪面
-    const yellowPad = new THREE.Mesh(new THREE.PlaneGeometry(8.5, len), crossMat);
+    const yellowPad = new THREE.Mesh(new THREE.PlaneGeometry(10.5, len), crossMat);
     yellowPad.rotation.x = -Math.PI / 2;
     yellowPad.rotation.z = pose.yaw;
-    const padC = pose.pos.clone().addScaledVector(pose.right, -1.7);
+    const padC = pose.pos.clone().addScaledVector(pose.right, -2.65);
     yellowPad.position.set(padC.x, 0.045, padC.z);
     worldGroup.add(yellowPad);
 
@@ -409,11 +409,11 @@ export function buildModularWorld(scene, signals) {
       const p = getPoseAtS(s);
       const isAtC21 = Math.abs(s - 4020) < 26;
       if (!isAtC21) {
-        treePlacements.push({ pos: p.pos.clone().addScaledVector(p.right, -6.2), scale: 1.25 + rand() * 0.25, arch: 1, style: "totoro" });
+        treePlacements.push({ pos: p.pos.clone().addScaledVector(p.right, -8.2), scale: 1.25 + rand() * 0.25, arch: 1, style: "totoro" });
         treePlacements.push({ pos: p.pos.clone().addScaledVector(p.right, 3.1), scale: 1.25 + rand() * 0.25, arch: -1, style: "totoro" });
         // 額外中段補密（4.75m 間隔）
         const pMid = getPoseAtS(s + 4.75);
-        treePlacements.push({ pos: pMid.pos.clone().addScaledVector(pMid.right, -6.4), scale: 1.15 + rand() * 0.2, arch: 1, style: "totoro" });
+        treePlacements.push({ pos: pMid.pos.clone().addScaledVector(pMid.right, -8.4), scale: 1.15 + rand() * 0.2, arch: 1, style: "totoro" });
         treePlacements.push({ pos: pMid.pos.clone().addScaledVector(pMid.right, 3.3), scale: 1.15 + rand() * 0.2, arch: -1, style: "totoro" });
       }
       continue;
@@ -422,7 +422,7 @@ export function buildModularWorld(scene, signals) {
     // 大順二路雨豆樹綠廊（s=4840..5300）
     if (biome === "dashun_raintree") {
       const p = getPoseAtS(s);
-      treePlacements.push({ pos: p.pos.clone().addScaledVector(p.right, -6.3), scale: 1.35 + rand() * 0.22, arch: 0.6, style: "raintree" });
+      treePlacements.push({ pos: p.pos.clone().addScaledVector(p.right, -8.3), scale: 1.35 + rand() * 0.22, arch: 0.6, style: "raintree" });
       treePlacements.push({ pos: p.pos.clone().addScaledVector(p.right, 3.2), scale: 1.35 + rand() * 0.22, arch: -0.6, style: "raintree" });
       continue;
     }
@@ -434,7 +434,7 @@ export function buildModularWorld(scene, signals) {
       treePlacements.push({ pos: p.pos.clone().addScaledVector(p.right, 3.4), scale: 0.85 + rand() * 0.3, arch: 0, style: "street" });
     }
     if (biome !== "harbor_expo" && biome !== "harbor_cruise" && rand() < 0.72) {
-      treePlacements.push({ pos: p.pos.clone().addScaledVector(p.right, -6.8), scale: 0.85 + rand() * 0.3, arch: 0, style: "street" });
+      treePlacements.push({ pos: p.pos.clone().addScaledVector(p.right, -8.8), scale: 0.85 + rand() * 0.3, arch: 0, style: "street" });
     }
   }
 
@@ -746,8 +746,11 @@ export function buildModularWorld(scene, signals) {
   return {
     worldGroup,
     skyDome,
+    skyMat,
     signalMeshes,
     waterMat,
+    leafCardInstA,
+    leafCardInstB,
     update(dt) {
       skyMat.uniforms.uTime.value += dt;
       waterBump.offset.x = (waterBump.offset.x + dt * 0.025) % 1;

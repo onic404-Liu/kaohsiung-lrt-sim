@@ -124,24 +124,24 @@ function buildDetailedC5Platform(st, signTex) {
   const matWood = new THREE.MeshLambertMaterial({ color: 0xa67346 });
   const matLed = new THREE.MeshBasicMaterial({ color: 0xfff8e1 });
 
-  // 主月台底板（長 38m，寬 2.9m）
-  const deck = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.42, 38), matGranite);
-  deck.position.set(-2.55, 0.21, 14);
+  // 主月台底板（島式月台寬 2.5m 置中於 -2.6m -> [-3.85, -1.35]，與雙軌 0m / -5.35m 保持安全淨空）
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.42, 38), matGranite);
+  deck.position.set(-2.6, 0.21, 14);
   g.add(deck);
 
   // 前後無障礙斜坡
   for (const [rz, rotX] of [[-6.5, -0.14], [34.5, 0.14]]) {
-    const ramp = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.18, 3.4), matGranite);
-    ramp.position.set(-2.55, 0.14, rz);
+    const ramp = new THREE.Mesh(new THREE.BoxGeometry(2.45, 0.18, 3.4), matGranite);
+    ramp.position.set(-2.6, 0.14, rz);
     ramp.rotation.x = rotX;
     g.add(ramp);
   }
 
   // 防滑深色條與黃色導盲磚線
-  const darkBand = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.02, 37.8), matDarkStrip);
-  darkBand.position.set(-1.55, 0.43, 14);
-  const tactile = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.03, 37.8), matYellow);
-  tactile.position.set(-1.22, 0.435, 14);
+  const darkBand = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.02, 37.8), matDarkStrip);
+  darkBand.position.set(-1.72, 0.43, 14);
+  const tactile = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.03, 37.8), matYellow);
+  tactile.position.set(-1.42, 0.435, 14);
   g.add(darkBand, tactile);
 
   // 軌道白停止線與右側「停」標誌
@@ -156,13 +156,13 @@ function buildDetailedC5Platform(st, signTex) {
   stopBoard.position.set(1.55, 1.9, 0);
   g.add(stopPost, stopBoard);
 
-  // 現代雙翼流線雨遮＋暖白底部 LED 燈條
-  const roofMain = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.22, 32), matWhite);
-  roofMain.position.set(-2.55, 3.85, 14);
-  const roofAccent = new THREE.Mesh(new THREE.BoxGeometry(3.88, 0.08, 32.1), matLrtGreen);
-  roofAccent.position.set(-2.55, 3.98, 14);
+  // 現代雙翼流線雨遮＋暖白底部 LED 燈條（收窄至不侵犯對向軌道淨空）
+  const roofMain = new THREE.Mesh(new THREE.BoxGeometry(2.85, 0.22, 32), matWhite);
+  roofMain.position.set(-2.6, 3.85, 14);
+  const roofAccent = new THREE.Mesh(new THREE.BoxGeometry(2.92, 0.08, 32.1), matLrtGreen);
+  roofAccent.position.set(-2.6, 3.98, 14);
   const ledStrip = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.05, 30), matLed);
-  ledStrip.position.set(-2.55, 3.72, 14);
+  ledStrip.position.set(-2.6, 3.72, 14);
   g.add(roofMain, roofAccent, ledStrip);
 
   // 雕塑感 V 型鋼柱與玻璃擋風背牆
@@ -230,8 +230,8 @@ export function buildDetailedC5DreamMall(root, st, signTex) {
 
   // 車站前方行人穿越道斑馬線（z = -12m）
   const matWhite = new THREE.MeshBasicMaterial({ color: 0xf4f6f8 });
-  for (let x = -14; x <= 14; x += 1.6) {
-    if (x > -5.5 && x < 2.2) continue; // 避開草皮軌道中心
+  for (let x = -16; x <= 14; x += 1.6) {
+    if (x > -7.8 && x < 2.2) continue; // 避開加寬後的草皮雙軌區
     const stripe = new THREE.Mesh(new THREE.PlaneGeometry(0.65, 3.6), matWhite);
     stripe.rotation.x = -Math.PI / 2;
     stripe.position.set(x, 0.04, -12);
@@ -376,10 +376,10 @@ export function buildDetailedC5DreamMall(root, st, signTex) {
     const pR = createRoyalPalm(9.2 + (Math.abs(z) % 3) * 0.7);
     pR.position.set(15.8, 0, z);
     root.add(pR);
-    // 左側時代公園緣椰林（-17.2m）
+    // 左側時代公園緣椰林（-19.2m，配合左側車道外移）
     if (z < -16 || z > 38) {
       const pL = createRoyalPalm(8.8 + (Math.abs(z + 5) % 3) * 0.6);
-      pL.position.set(-17.2, 0, z);
+      pL.position.set(-19.2, 0, z);
       root.add(pL);
     }
   }

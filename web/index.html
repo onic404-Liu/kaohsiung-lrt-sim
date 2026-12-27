@@ -35,6 +35,19 @@
           <button id="btn-stations" type="button" class="chip-btn is-accent" command="show-modal" commandfor="station-dialog" aria-label="選擇或跳過車站">
             🚉 選站 / 跳站
           </button>
+          <button id="btn-test-mode" type="button" class="chip-btn" aria-pressed="false" aria-label="切換測試漫遊模式">
+            ▶ 測試漫遊：關
+          </button>
+          <div id="speed-mul-group" class="seg-group" role="group" aria-label="測試模式倍速" hidden>
+            <button type="button" class="seg-btn is-active" data-mul="1">1×</button>
+            <button type="button" class="seg-btn" data-mul="2">2×</button>
+            <button type="button" class="seg-btn" data-mul="3">3×</button>
+          </div>
+          <div id="quality-group" class="seg-group" role="group" aria-label="切換畫質檔次">
+            <button type="button" class="seg-btn is-active" data-q="high" aria-pressed="true">最高</button>
+            <button type="button" class="seg-btn" data-q="medium" aria-pressed="false">次高</button>
+            <button type="button" class="seg-btn" data-q="low" aria-pressed="false">一般</button>
+          </div>
           <button id="btn-assist" type="button" class="chip-btn" aria-pressed="false" aria-label="切換定速限速輔助">
             限速輔助：關
           </button>
@@ -46,6 +59,16 @@
           </button>
         </div>
       </header>
+
+      <!-- 6 種視角快速切換列（桌機鍵盤 C 循環 / 1–6 直達） -->
+      <nav id="cam-bar" class="cam-bar" role="group" aria-label="切換攝影機視角">
+        <button type="button" class="cam-btn is-active" data-cam="front" aria-pressed="true">前</button>
+        <button type="button" class="cam-btn" data-cam="left" aria-pressed="false">左</button>
+        <button type="button" class="cam-btn" data-cam="right" aria-pressed="false">右</button>
+        <button type="button" class="cam-btn" data-cam="top" aria-pressed="false">俯視</button>
+        <button type="button" class="cam-btn" data-cam="back" aria-pressed="false">後</button>
+        <button type="button" class="cam-btn" data-cam="cabin" aria-pressed="false">車廂</button>
+      </nav>
 
       <!-- 中央懸浮狀態列：左「前方專用號誌預告燈箱」 + 中「提示條」 + 右「乘客慣性平衡／舒適度」 -->
       <div class="status-strip">

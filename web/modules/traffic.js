@@ -145,14 +145,14 @@ export function createCityTraffic(scene) {
   ];
   oncomingTrams.forEach((t) => group.add(t.mesh));
 
-  // 2. 兩側柏油車道動態車流
+  // 2. 兩側柏油車道動態車流（左側車道隨島式月台外移至 -11.0 / -15.0m）
   const palette = [0xd8dde2, 0x3b4958, 0x9aa3ab, 0x8b3a3a, 0x3f6b58, 0xe8c530, 0x4b6a88];
   const vehicles = [];
   const laneConfigs = [
     { offsetR: 6.2, dir: 1, baseSpeed: 10.5 },
     { offsetR: 10.6, dir: -1, baseSpeed: 11.2 },
-    { offsetR: -9.0, dir: 1, baseSpeed: 9.8 },
-    { offsetR: -13.0, dir: -1, baseSpeed: 10.4 },
+    { offsetR: -11.0, dir: 1, baseSpeed: 9.8 },
+    { offsetR: -15.0, dir: -1, baseSpeed: 10.4 },
   ];
 
   for (let i = 0; i < 24; i++) {
@@ -172,35 +172,58 @@ export function createCityTraffic(scene) {
     });
   }
 
+  let maxActiveCars = vehicles.length;
+  let maxActiveTrams = oncomingTrams.length;
+
   return {
+    setDensity(level) {
+      // level: "high" | "medium" | "low"
+      if (level === "high") {
+        maxActiveCars = vehicles.length;
+        maxActiveTrams = oncomingTrams.length;
+      } else if (level === "medium") {
+        maxActiveCars = 12;
+        maxActiveTrams = 2;
+      } else {
+        maxActiveCars = 6;
+        maxActiveTrams = 1;
+      }
+    },
     update(dt, playerS) {
-      // 更新對向輕軌列車
-      for (const tram of oncomingTrams) {
+      // 更新對向輕軌列車（對向軌道位於 -5.35m，與島式月台完全淨空不穿模！）
+      oncomingTrams.forEach((tram, idx) => {
+        const active = idx < maxActiveTrams;
+        tram.mesh.visible = active;
+        if (!active) return;
         tram.s -= tram.speedMs * dt;
-        // 如果離玩家太遠就循環到玩家前方 500~750m，確保行駛時常能看到交會！
+        // 如果離玩家太遠就循環到玩家前方 320~580m，確保行駛時常能看到交會！
         if (tram.s < playerS - 180 || tram.s > playerS + 900 || tram.s < 20) {
           tram.s = Math.min(TOTAL_LENGTH - 60, playerS + 320 + Math.random() * 260);
         }
         const pose = getPoseAtS(tram.s);
-        const pos = pose.pos.clone().addScaledVector(pose.right, -3.5);
+        const pos = pose.pos.clone().addScaledVector(pose.right, -5.35);
         tram.mesh.position.copy(pos);
         tram.mesh.rotation.y = pose.yaw + Math.PI; // 朝反方向開來
-      }
+      });
 
       // 更新左右馬路車流
-      for (const v of vehicles) {
+      vehicles.forEach((v, idx) => {
+        if (idx >= maxActiveCars) {
+          v.mesh.visible = false;
+          return;
+        }
         v.s += v.dir * v.speedMs * dt;
         if (v.s < 25) v.s = TOTAL_LENGTH - 40;
         if (v.s > TOTAL_LENGTH - 25) v.s = 40;
         const visible = hasRoadAt(v.s, Math.sign(v.offsetR)) && Math.abs(v.s - playerS) < 420;
         v.mesh.visible = visible;
-        if (!visible) continue;
+        if (!visible) return;
 
         const pose = getPoseAtS(v.s);
         const pos = pose.pos.clone().addScaledVector(pose.right, v.offsetR);
         v.mesh.position.copy(pos);
         v.mesh.rotation.y = v.dir > 0 ? pose.yaw : pose.yaw + Math.PI;
-      }
+      });
     },
   };
 }

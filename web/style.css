@@ -1129,3 +1129,75 @@ dialog[open]::backdrop {
   font-weight: 900;
   flex-shrink: 0;
 }
+
+
+/* 畫質檔次 / 倍速分段按鈕群組 & 6 視角切換列 */
+.seg-group {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  backdrop-filter: blur(10px);
+  gap: 2px;
+}
+.seg-group[hidden] { display: none !important; }
+.seg-btn {
+  min-block-size: calc(var(--target-size) - 6px);
+  padding: 0.14rem 0.46rem;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.7rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.seg-btn.is-active {
+  background: var(--lrt-green);
+  color: #fff;
+}
+
+.cam-bar {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(11, 17, 24, 0.78);
+  border: 1px solid var(--border);
+  backdrop-filter: blur(10px);
+  pointer-events: auto;
+}
+.cam-btn {
+  min-block-size: 26px;
+  padding: 0.12rem 0.56rem;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  touch-action: manipulation;
+}
+.cam-btn:hover { color: #fff; background: rgba(255, 255, 255, 0.08); }
+.cam-btn.is-active { background: var(--lrt-green); color: #fff; }
+
+.chip-btn.is-test-on {
+  background: rgba(217, 132, 24, 0.92);
+  border-color: #ffe094;
+  color: #16181a;
+}
+
+@container stage (inline-size < 680px) {
+  .cam-bar { max-inline-size: 100%; overflow-x: auto; }
+  .cam-btn { padding: 0.12rem 0.48rem; font-size: 0.68rem; }
+  .seg-btn { font-size: 0.64rem; padding: 0.12rem 0.36rem; }
+}

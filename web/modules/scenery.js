@@ -10,6 +10,7 @@ import {
   makeFoliageCardTexture,
   makeWaterBumpTexture,
 } from "./textures.js";
+import { loadFoliageKit, loadBuildingsKit } from "./asset_loader.js";
 
 // 決定性偽亂數（確保每次載入街景完全一致）
 function mulberry32(seed) {
@@ -816,6 +817,120 @@ export function buildModularWorld(scene, signals) {
   });
   const skyDome = new THREE.Mesh(skyGeo, skyMat);
   worldGroup.add(skyDome);
+
+  // 11. 載入 Blender v8 精細植栽（軌道旁灌木綠籬＋大王椰子＋立體行道樹）與第一排立體高雄建築
+  const blenderSceneryGroup = new THREE.Group();
+  worldGroup.add(blenderSceneryGroup);
+
+  loadFoliageKit()
+    .then((kit) => {
+      const fRand = mulberry32(8801);
+      // 11A. 雙側緣石旁灌木綠籬（Shrub_Planter，大幅提升概念圖視覺層次！）
+      if (kit.Shrub_Planter) {
+        for (let s = 18; s < TOTAL_LENGTH - 18; s += 5.2) {
+          if (s > 1895 && s < 2725) continue; // 高架段不放灌木
+          if (isNearCrossing(s, signals, 10) || isNearStation(s, 26)) continue;
+          const p = getPoseAtS(s);
+          // 右側緣石 (+2.85m)
+          const shR = kit.Shrub_Planter.clone(true);
+          shR.position.copy(p.pos).addScaledVector(p.right, 2.85);
+          shR.rotation.y = p.yaw;
+          const scR = 0.85 + fRand() * 0.3;
+          shR.scale.set(scR, scR, scR);
+          blenderSceneryGroup.add(shR);
+          // 左側緣石 (-8.15m)
+          const b = getBiomeAtS(s);
+          if (b !== "harbor_expo" && b !== "harbor_cruise") {
+            const shL = kit.Shrub_Planter.clone(true);
+            shL.position.copy(p.pos).addScaledVector(p.right, -8.15);
+            shL.rotation.y = p.yaw + Math.PI;
+            const scL = 0.85 + fRand() * 0.28;
+            shL.scale.set(scL, scL, scL);
+            blenderSceneryGroup.add(shL);
+          }
+        }
+      }
+      // 11B. 時代大道／港濱段大王椰子樹（Tree_RoyalPalm）＋ 亞熱帶立體行道樹（Tree_Subtropical）
+      if (kit.Tree_Subtropical && kit.Tree_RoyalPalm) {
+        // 隱藏原本的圓球 InstancedMesh 樹冠，改用 Blender 立體多枝樹冠！
+        crownInst.visible = false;
+        crownTopInst.visible = false;
+        trunkInst.visible = false;
+        leafCardInstA.visible = false;
+        leafCardInstB.visible = false;
+
+        for (let s = 24; s < TOTAL_LENGTH - 24; s += 14) {
+          if (s > 1895 && s < 2725) continue;
+          if (isNearCrossing(s, signals, 15) || isNearStation(s, 30)) continue;
+          const b = getBiomeAtS(s);
+          const p = getPoseAtS(s);
+          const usePalm = b === "boulevard_mall" || b === "harbor_expo" || b === "harbor_cruise";
+          const tpl = usePalm ? kit.Tree_RoyalPalm : kit.Tree_Subtropical;
+
+          const tR = tpl.clone(true);
+          tR.position.copy(p.pos).addScaledVector(p.right, 4.35);
+          tR.rotation.y = fRand() * Math.PI * 2;
+          const sc = (b === "totoro_tunnel" || b === "dashun_raintree") ? 1.32 + fRand() * 0.25 : 0.92 + fRand() * 0.26;
+          tR.scale.set(sc, sc, sc);
+          blenderSceneryGroup.add(tR);
+
+          if (b !== "harbor_expo" && b !== "harbor_cruise") {
+            const tL = tpl.clone(true);
+            tL.position.copy(p.pos).addScaledVector(p.right, -9.0);
+            tL.rotation.y = fRand() * Math.PI * 2;
+            const scL = (b === "totoro_tunnel" || b === "dashun_raintree") ? 1.32 + fRand() * 0.25 : 0.92 + fRand() * 0.26;
+            tL.scale.set(scL, scL, scL);
+            blenderSceneryGroup.add(tL);
+          }
+        }
+      }
+    })
+    .catch((err) => console.warn("Foliage GLB load fallback:", err));
+
+  loadBuildingsKit()
+    .then((bKit) => {
+      const bRand = mulberry32(9902);
+      const added = [];
+      for (let s = 34; s < TOTAL_LENGTH - 34; s += 30) {
+        const b = getBiomeAtS(s);
+        if (b === "bay_viaduct" || b === "hamasen_park" || b === "totoro_tunnel") continue;
+        if (s >= 490 && s <= 710) continue; // 保留給 C5 夢時代本館與摩天輪
+        if (isNearCrossing(s, signals, 18)) continue;
+        const p = getPoseAtS(s);
+
+        const pickProto = () => {
+          if (b === "pier2_art") return bKit.Bld_BrickWarehouse;
+          if (b === "boulevard_mall" || b === "harbor_expo" || b === "harbor_cruise") {
+            return bRand() > 0.45 ? bKit.Bld_GlassTower : bKit.Bld_BalconyRes;
+          }
+          return bRand() > 0.5 ? bKit.Bld_ArcadeMid : bKit.Bld_BalconyRes;
+        };
+
+        // 右側第一排立體 Blender 建築（面朝軌道）
+        const protoR = pickProto();
+        if (protoR && (!isNearStation(s, 36) || b === "dashun_raintree")) {
+          const obj = protoR.clone(true);
+          obj.position.copy(p.pos).addScaledVector(p.right, 23.5 + bRand() * 4.0);
+          obj.rotation.y = p.yaw;
+          obj.scale.set(0.9 + bRand() * 0.22, 0.85 + bRand() * 0.35, 0.9 + bRand() * 0.2);
+          blenderSceneryGroup.add(obj);
+          added.push(obj);
+        }
+
+        // 左側第一排立體 Blender 建築（避開海港與湖景）
+        const protoL = pickProto();
+        if (protoL && b !== "harbor_expo" && b !== "harbor_cruise" && b !== "love_river_heart" && !isNearStation(s, 42)) {
+          const obj = protoL.clone(true);
+          obj.position.copy(p.pos).addScaledVector(p.right, -(25.5 + bRand() * 4.0));
+          obj.rotation.y = p.yaw + Math.PI;
+          obj.scale.set(0.9 + bRand() * 0.22, 0.85 + bRand() * 0.32, 0.9 + bRand() * 0.2);
+          blenderSceneryGroup.add(obj);
+          added.push(obj);
+        }
+      }
+      void added;
+    })
+    .catch((err) => console.warn("Buildings GLB load fallback:", err));
 
   return {
     worldGroup,

@@ -3,6 +3,11 @@
 // - 保留十大超人氣車站精華線（5.32 km，支援順行／逆行自由選站與跳站）
 
 import * as THREE from "three";
+import { Sky } from "three/addons/objects/Sky.js";
+import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import {
   STATIONS,
   TOTAL_LENGTH,
@@ -15,6 +20,7 @@ import { buildModularWorld } from "./modules/scenery.js";
 import { buildAllHeroStations } from "./modules/stations.js";
 import { createCityTraffic } from "./modules/traffic.js";
 import { createPlayerTrain } from "./modules/player_train.js";
+import { loadCockpitGlb } from "./modules/asset_loader.js";
 
 // ---------- 舊版瀏覽器原生 dialog / command 兼容 ----------
 if (!("closedBy" in HTMLDialogElement.prototype)) {
@@ -385,63 +391,89 @@ class LrtSimulatorV7 {
     this.renderer = new THREE.WebGLRenderer({ canvas: this.glCanvas, antialias: true, powerPreference: "high-performance" });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.02;
+    this.renderer.toneMappingExposure = 0.72;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.FogExp2(0xd6e6f4, 0.0011);
+    this.scene.fog = new THREE.FogExp2(0xc8def0, 0.00072);
 
-    // 輕量藍天 PMREM 環境反射
+    // 物理大氣天空 Sky + PMREM 適中環境反射（清澈高雄藍天，不泛白過曝）
+    const sky = new Sky();
+    sky.scale.setScalar(4600);
+    const skyUniforms = sky.material.uniforms;
+    skyUniforms["turbidity"].value = 2.2;
+    skyUniforms["rayleigh"].value = 2.6;
+    skyUniforms["mieCoefficient"].value = 0.003;
+    skyUniforms["mieDirectionalG"].value = 0.78;
+    const sunVec = new THREE.Vector3();
+    sunVec.setFromSphericalCoords(1, THREE.MathUtils.degToRad(58), THREE.MathUtils.degToRad(142));
+    skyUniforms["sunPosition"].value.copy(sunVec);
+    this.sky = sky;
+    this.scene.add(sky);
+
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     const envScene = new THREE.Scene();
-    envScene.background = new THREE.Color(0x9bc0dc);
-    const envTop = new THREE.Mesh(
-      new THREE.PlaneGeometry(40, 40),
-      new THREE.MeshBasicMaterial({ color: 0x3f7fb8, side: THREE.DoubleSide })
-    );
-    envTop.rotation.x = Math.PI / 2;
-    envTop.position.y = 10;
-    const envSun = new THREE.Mesh(
-      new THREE.SphereGeometry(2.4, 8, 8),
-      new THREE.MeshBasicMaterial({ color: 0xfff3d4 })
-    );
-    envSun.position.set(12, 14, 6);
-    envScene.add(envTop, envSun);
+    const skyClone = sky.clone();
+    skyClone.scale.setScalar(100);
+    envScene.add(skyClone);
     this.envTex = pmrem.fromScene(envScene, 0.04).texture;
     this.scene.environment = this.envTex;
+    this.scene.environmentIntensity = 0.36;
     pmrem.dispose();
 
-    this.camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.3, 5200);
+    // 攝影機（near 設 0.12 讓 3D 駕駛室 A 柱與雨刷不被裁切，並將 camera 加入 scene！）
+    this.camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.12, 5400);
+    this.scene.add(this.camera);
 
-    const hemi = new THREE.HemisphereLight(0xeef6ff, 0xadb5aa, 0.92);
+    // 載入 Blender 3D 駕駛室座艙（取代 2D SVG 窗框，讓陽光真實灑在立體 A 柱與儀表台！）
+    this.cockpit3d = null;
+    this.cockpitWiper3d = null;
+    loadCockpitGlb()
+      .then(({ root, wiper }) => {
+        this.cockpit3d = root;
+        this.cockpitWiper3d = wiper;
+        this.camera.add(root);
+        this.syncCabOverlayVisibility();
+      })
+      .catch((err) => console.warn("Cockpit GLB load fallback:", err));
+
+    const hemi = new THREE.HemisphereLight(0xd9ecff, 0x5c6e58, 0.56);
     this.scene.add(hemi);
-    this.sunLight = new THREE.DirectionalLight(0xfff2d8, 1.85);
+    this.sunLight = new THREE.DirectionalLight(0xfff0d0, 1.55);
     this.sunLight.position.set(90, 115, 55);
     this.sunLight.castShadow = true;
     const isCoarse = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
     const shadowSize = isCoarse ? 1024 : 2048;
     this.sunLight.shadow.mapSize.set(shadowSize, shadowSize);
-    this.sunLight.shadow.camera.near = 20;
-    this.sunLight.shadow.camera.far = 280;
-    const sHalf = 68;
+    this.sunLight.shadow.camera.near = 16;
+    this.sunLight.shadow.camera.far = 260;
+    const sHalf = 58;
     this.sunLight.shadow.camera.left = -sHalf;
     this.sunLight.shadow.camera.right = sHalf;
     this.sunLight.shadow.camera.top = sHalf;
     this.sunLight.shadow.camera.bottom = -sHalf;
-    this.sunLight.shadow.bias = -0.0005;
-    this.sunLight.shadow.normalBias = 0.04;
+    this.sunLight.shadow.bias = -0.00045;
+    this.sunLight.shadow.normalBias = 0.035;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
     this.world = buildModularWorld(this.scene, this.signals);
     this.heroStations = buildAllHeroStations(this.scene);
-    this.traffic = createCityTraffic(this.scene);
+    this.traffic = createCityTraffic(this.scene, this.signals);
     this.playerTrain = createPlayerTrain(this.scene);
+    this.boardingStationIdx = -1;
 
     this.taxiMesh = this.build3dTaxi();
     this.taxiMesh.visible = false;
     this.scene.add(this.taxiMesh);
+
+    // Three.js 電影級後處理管線（最高畫質啟用柔和 UnrealBloomPass + OutputPass ACES）
+    this.composer = new EffectComposer(this.renderer);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(1280, 720), 0.08, 0.35, 1.05);
+    this.composer.addPass(this.bloomPass);
+    this.composer.addPass(new OutputPass());
 
     this.resize();
     this.applyQuality(isCoarse ? "medium" : "high", false);
@@ -452,6 +484,8 @@ class LrtSimulatorV7 {
     const w = this.viewRig.clientWidth || window.innerWidth;
     const h = this.viewRig.clientHeight || window.innerHeight;
     this.renderer.setSize(w, h, false);
+    if (this.composer) this.composer.setSize(w, h);
+    if (this.bloomPass) this.bloomPass.setSize(w, h);
     this.camera.aspect = w / Math.max(1, h);
     this.camera.updateProjectionMatrix();
 
@@ -509,8 +543,14 @@ class LrtSimulatorV7 {
   }
 
   syncCabOverlayVisibility() {
-    if (!this.elCabOverlay) return;
-    this.elCabOverlay.hidden = !(this.cameraMode === "cockpit" && this.showCabFrame);
+    const show = this.cameraMode === "cockpit" && this.showCabFrame;
+    if (this.cockpit3d) {
+      // 有 Blender 3D 座艙時隱藏 2D SVG 窗框，改顯示真實 3D A 柱與儀表台！
+      this.cockpit3d.visible = show;
+      if (this.elCabOverlay) this.elCabOverlay.hidden = true;
+    } else if (this.elCabOverlay) {
+      this.elCabOverlay.hidden = !show;
+    }
   }
 
   setTimeScale(mul) {
@@ -1076,9 +1116,10 @@ class LrtSimulatorV7 {
     if (!this.canOpenDoors()) return;
     this.doorOpened = true;
     this.doorTimer = 0;
+    this.boardingStationIdx = this.targetStationIdx;
     this.audio.playArrivalChime();
     const tgt = STATIONS[this.targetStationIdx];
-    this.showToast(`🚪 車門開啟，${tgt.id} ${tgt.name} 上下客中…`, 1.8);
+    this.showToast(`🚪 車門開啟，${tgt.id} ${tgt.name} 乘客上車中…`, 1.8);
   }
 
   triggerBell() {
@@ -1417,10 +1458,19 @@ class LrtSimulatorV7 {
     // 車門已開啟 → 上下客倒數後開啟結算
     if (this.doorOpened && !this.stationSettled) {
       this.doorTimer += dt;
-      if (this.doorTimer >= 1.2) {
+      if (this.doorTimer >= 1.6) {
         this.doorOpened = false;
+        this.boardingStationIdx = -1;
         this.stationSettled = true;
         this.showArrivalResult(tgt, remM);
+      }
+    }
+
+    // 檢查是否闖紅燈撞上平交路口橫向車流！
+    if (this.speed > 0.8 && this.traffic && this.traffic.checkCrossCollision) {
+      const hitCross = this.traffic.checkCrossCollision(this.s, this.routeDir);
+      if (hitCross) {
+        this.triggerSeriousWarning("擦撞橫向車流", `於 ${hitCross} 未禮讓橫越汽機車`);
       }
     }
 
@@ -1498,11 +1548,15 @@ class LrtSimulatorV7 {
     this.camera.position.copy(eye);
     this.camera.lookAt(lookTarget);
 
-    // 駕駛室雨刷隨速度微微震動
-    if (this.elCabWiper && this.cameraMode === "cockpit" && this.showCabFrame) {
+    // 駕駛室雨刷隨速度微微震動（同時支援 3D 與 2D fallback）
+    if (this.cameraMode === "cockpit" && this.showCabFrame) {
       this.wiperPhase += simDt * (0.4 + this.speed * 0.3);
       const jitter = Math.sin(this.wiperPhase * 8) * Math.min(0.6, this.speed * 0.04);
-      this.elCabWiper.style.transform = `rotate(${(-4 + jitter).toFixed(2)}deg)`;
+      if (this.cockpitWiper3d) {
+        this.cockpitWiper3d.rotation.z = THREE.MathUtils.degToRad(jitter * 2.2);
+      } else if (this.elCabWiper) {
+        this.elCabWiper.style.transform = `rotate(${(-4 + jitter).toFixed(2)}deg)`;
+      }
     }
 
     if (this.playerTrain) {
@@ -1511,6 +1565,8 @@ class LrtSimulatorV7 {
       this.playerTrain.update(getPoseAtS(this.s), this.accel, this.cameraMode, this.routeDir, pantoLift);
     }
 
+    if (this.sky) this.sky.position.copy(eye);
+    this.world.skyDome.visible = false; // 啟用物理大氣 Sky 取代舊著色穹頂
     this.world.skyDome.position.copy(eye);
     if (this.sunLight) {
       const snap = 2.0;
@@ -1522,10 +1578,14 @@ class LrtSimulatorV7 {
     }
 
     this.world.update(simDt);
-    this.heroStations.update(simDt);
+    this.heroStations.update(simDt, this.s, this.boardingStationIdx);
     this.traffic.update(simDt, this.s, this.routeDir);
 
-    this.renderer.render(this.scene, this.camera);
+    if (this.qualityLevel === "high" && this.composer) {
+      this.composer.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
     this.drawFxAndArOverlay(simDt);
   }
 

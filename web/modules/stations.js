@@ -1,9 +1,10 @@
 // 高雄輕軌十大超人氣車站 — 10 座專屬精繪特色站台與地標模組
 // 每站包含標準無障礙輕軌月台、站名綠色燈箱牌、停車標線 + 該站專屬高雄地標
 
-import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js";
+import * as THREE from "three";
 import { STATIONS, getPoseAtS } from "./route_top10.js";
 import { buildDetailedC5DreamMall } from "./station_c5_dreammall.js";
+import { loadPassengersKit, cloneWithTint } from "./asset_loader.js";
 
 // 用 Canvas 繪製高解析度高雄輕軌風格站名牌貼圖
 function makeStationSignTexture(id, name, tag) {
@@ -341,10 +342,63 @@ export function buildAllHeroStations(scene) {
     stationGroups.push(root);
   }
 
+  // 全線 10 座站台配置立體 Blender 候車乘客（避開黃線與立柱，進站轉頭、開門走上車！）
+  const platformPassengers = []; // { stationIdx, stS, obj, baseX, baseZ, phase, boarded }
+  const shirtPalette = [0x2c9a68, 0x3f82c4, 0xe88b45, 0xc76489, 0x866bc4, 0xe0bd42, 0x45a3a3, 0xd8dde0];
+  loadPassengersKit()
+    .then((pKit) => {
+      const protos = [pKit.Pax_Casual, pKit.Pax_Commuter, pKit.Pax_Student].filter(Boolean);
+      if (!protos.length) return;
+      STATIONS.forEach((st, idx) => {
+        const root = stationGroups[idx];
+        const count = idx === 1 ? 8 : 6; // C5 夢時代人潮較多
+        for (let k = 0; k < count; k++) {
+          const tpl = protos[(idx + k) % protos.length];
+          const colorHex = shirtPalette[(idx * 3 + k) % shirtPalette.length];
+          const pax = cloneWithTint(tpl, "ShirtMat", colorHex);
+          const bx = -2.25 - (k % 2) * 0.55;
+          const bz = 4.2 + k * 3.1;
+          pax.position.set(bx, 0.42, bz);
+          pax.rotation.y = Math.PI * 0.5; // 預設面向 +X 軌道側
+          root.add(pax);
+          platformPassengers.push({
+            stationIdx: idx,
+            stS: st.s,
+            obj: pax,
+            baseX: bx,
+            baseZ: bz,
+            phase: (idx * 1.7 + k * 0.9),
+          });
+        }
+      });
+    })
+    .catch((err) => console.warn("Passengers GLB load fallback:", err));
+
+  let timeAcc = 0;
   return {
     stationGroups,
-    update(dt) {
+    update(dt, playerS = 0, boardingStationIdx = -1) {
+      timeAcc += dt;
       for (const fn of animated.updaters) fn(dt);
+      for (const p of platformPassengers) {
+        const isBoarding = p.stationIdx === boardingStationIdx;
+        if (isBoarding) {
+          // 按下開門後：候車乘客朝車門（x 趨近 -1.45）前進並縮小上車
+          p.obj.position.x += (-1.35 - p.obj.position.x) * Math.min(1, dt * 2.8);
+          const dist = Math.abs(-1.35 - p.obj.position.x);
+          const s = Math.max(0.01, Math.min(1, dist / 0.9));
+          p.obj.scale.set(s, s, s);
+        } else {
+          // 平時自然微晃等待，進站靠近時轉向來車方向
+          p.obj.position.x += (p.baseX - p.obj.position.x) * Math.min(1, dt * 2.5);
+          p.obj.scale.set(1, 1, 1);
+          const bob = Math.sin(timeAcc * 2.0 + p.phase) * 0.018;
+          p.obj.position.y = 0.42 + bob;
+          const dS = Math.abs(p.stS - playerS);
+          const targetYaw = dS < 65 ? Math.PI * 0.25 : Math.PI * 0.5;
+          p.obj.rotation.y += (targetYaw - p.obj.rotation.y) * Math.min(1, dt * 3.0);
+        }
+      }
     },
   };
 }

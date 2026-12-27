@@ -13,3 +13,9 @@ Thumbs.db
 !.dev.vars.example
 .env*
 !.env.example
+
+# Graphify local machine paths & cache
+graphify-out/.graphify_python
+graphify-out/.graphify_root
+graphify-out/cache/
+graphify-out/vis-network.min.js

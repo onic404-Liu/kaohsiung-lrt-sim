@@ -1,227 +1,171 @@
-// 高雄輕軌十大超人氣車站 — 模組化路線骨架（1 單位 = 1 公尺，Y-Up 座標系）
-// 依據高雄輕軌真實站點特色、彎道半徑與高架坡度設計（非實體連續串聯，採精華巡禮路線）
+// 高雄輕軌環狀線全線 38 站（22.95 km 真實 OpenStreetMap 閉合環狀軌道）
+// 1 單位 = 1 公尺，Y-Up 座標系（+X 東、-Z 北），支援順行／逆行無限繞圈！
 
-import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js";
+import * as THREE from "three";
 
-export const STATIONS = [
-  {
-    id: "C3",
-    name: "前鎮之星",
-    tag: "白色雙曲天空單車橋",
-    biome: "urban_bridge",
-    s: 60,
-    platformSide: "left",
-    limit: 25,
-    desc: "流線白色自行車天空橋橫跨軌道上空，紅橙原民意象站體。",
-  },
-  {
-    id: "C5",
-    name: "夢時代",
-    tag: "高雄之眼旋轉摩天輪",
-    biome: "boulevard_mall",
-    s: 600,
-    platformSide: "left",
-    limit: 25,
-    desc: "寬闊時代大道林蔭與夢時代頂樓旋轉摩天輪地標。",
-  },
-  {
-    id: "C8",
-    name: "高雄展覽館",
-    tag: "波浪展館・85 大樓天際線",
-    biome: "harbor_expo",
-    s: 1160,
-    platformSide: "left",
-    limit: 25,
-    desc: "波浪鋁合金屋頂展館與亞灣 85 大樓雙塔剪影。",
-  },
-  {
-    id: "C9",
-    name: "旅運中心",
-    tag: "銀白巨艦郵輪中心",
-    biome: "harbor_cruise",
-    s: 1700,
-    platformSide: "left",
-    limit: 25,
-    desc: "流線銀白巨艦造型郵輪旅運中心與高雄港水岸。",
-  },
-  {
-    id: "C11",
-    name: "真愛碼頭",
-    tag: "全線唯一高架站・高流海灣",
-    biome: "bay_viaduct",
-    s: 2300,
-    platformSide: "left",
-    limit: 30,
-    desc: "高架橋橫越愛河灣出海口，正對高雄流行音樂中心前衛建築群。",
-  },
-  {
-    id: "C12",
-    name: "駁二大義",
-    tag: "紅磚倉庫・純白大港橋",
-    biome: "pier2_art",
-    s: 2880,
-    platformSide: "left",
-    limit: 25,
-    desc: "駁二藝術特區紅磚倉庫群與純白斜張水平旋轉大港橋。",
-  },
-  {
-    id: "C14",
-    name: "哈瑪星",
-    tag: "百年鐵道大草皮・壽山",
-    biome: "hamasen_park",
-    s: 3420,
-    platformSide: "left",
-    limit: 25,
-    desc: "多股道舊鐵道綠地草皮、復古站房意象與遠景壽山。",
-  },
-  {
-    id: "C21",
-    name: "美術館",
-    tag: "爆紅小葉欖仁龍貓隧道",
-    biome: "totoro_tunnel",
-    s: 4020,
-    platformSide: "left",
-    limit: 25,
-    desc: "以站就樹穿梭 400 公尺小葉欖仁綠拱「龍貓隧道」與美術館園區。",
-  },
-  {
-    id: "C24",
-    name: "愛河之心",
-    tag: "運量冠軍・如意湖大彎道",
-    biome: "love_river_heart",
-    s: 4600,
-    platformSide: "left",
-    limit: 25,
-    desc: "全線運量王！大彎道緊鄰愛河如意湖水岸與雙湖弧形景觀橋。",
-  },
-  {
-    id: "C27",
-    name: "灣仔內",
-    tag: "大順路雨豆樹樹洞月台",
-    biome: "dashun_raintree",
-    s: 5160,
-    platformSide: "left",
-    limit: 25,
-    desc: "專案起點 M839+CH：大順二路雨豆樹綠廊與標誌性樹洞月台。",
-  },
-];
+const resp = await fetch("./data/osm_route.json");
+if (!resp.ok) throw new Error(`無法載入 osm_route.json (${resp.status})`);
+export const ROUTE_DATA = await resp.json();
 
-export const TOTAL_LENGTH = 5320; // 總長 5.32 km（含 C27 樹洞延伸視景）
+export const TOTAL_LENGTH = ROUTE_DATA.totalLength;
+const STEP_M = ROUTE_DATA.stepM;
+const VIADUCT = ROUTE_DATA.viaduct;
+const FLAT_PTS = ROUTE_DATA.points;
+const SAMPLE_COUNT = Math.floor(FLAT_PTS.length / 2);
 
-// ---------- 平面曲率與高程函式（平滑、真實輕軌半徑 >= 140m） ----------
-export function curvatureAtS(s) {
-  // 正值向左轉，負值向右轉（rad / m）
-  if (s > 260 && s < 460) return 0.0022 * Math.sin(((s - 260) / 200) * Math.PI);      // C3->C5 微左彎入時代大道
-  if (s > 780 && s < 1040) return -0.0034 * Math.sin(((s - 780) / 260) * Math.PI);    // C5->C8 右轉面向高雄港灣
-  if (s > 1340 && s < 1560) return 0.0018 * Math.sin(((s - 1340) / 220) * Math.PI);   // C8->C9 沿港岸微左彎
-  if (s > 1960 && s < 2200) return -0.0024 * Math.sin(((s - 1960) / 240) * Math.PI);  // C9->C11 爬坡轉上愛河灣橋
-  if (s > 2560 && s < 2780) return 0.0028 * Math.sin(((s - 2560) / 220) * Math.PI);   // C11->C12 下橋左轉進駁二
-  if (s > 3060 && s < 3300) return -0.0026 * Math.sin(((s - 3060) / 240) * Math.PI);  // C12->C14 轉向哈瑪星草皮
-  if (s > 3620 && s < 3860) return 0.0022 * Math.sin(((s - 3620) / 240) * Math.PI);   // C14->C21 進龍貓隧道 S 彎前半
-  if (s > 3860 && s < 4020) return -0.0016 * Math.sin(((s - 3860) / 160) * Math.PI);  // 龍貓隧道柔和反彎
-  if (s > 4200 && s < 4520) return -0.0042 * Math.sin(((s - 4200) / 320) * Math.PI);  // C21->C24 愛河之心大彎道！
-  if (s > 4740 && s < 4940) return 0.0026 * Math.sin(((s - 4740) / 200) * Math.PI);   // C24->C27 切回大順路直道
-  return 0;
+// 閉合環狀線里程正規化 [0, TOTAL_LENGTH)
+export function wrapS(s) {
+  const m = s % TOTAL_LENGTH;
+  return m < 0 ? m + TOTAL_LENGTH : m;
 }
 
-export function elevationAtS(s) {
-  // C11 真愛碼頭高架過愛河灣（s=1900 爬升至 7.2m，s=2140..2480 高架水平段，s=2720 回到地面）
-  if (s <= 1900 || s >= 2720) return 0;
-  if (s < 2140) {
-    const t = (s - 1900) / 240;
-    return 7.2 * (0.5 - 0.5 * Math.cos(t * Math.PI));
+// 計算環狀線最短有號距離（結果介於 [-TOTAL_LENGTH/2, +TOTAL_LENGTH/2]）
+export function signedLoopDelta(fromS, toS) {
+  let d = wrapS(toS) - wrapS(fromS);
+  const half = TOTAL_LENGTH * 0.5;
+  if (d > half) d -= TOTAL_LENGTH;
+  if (d < -half) d += TOTAL_LENGTH;
+  return d;
+}
+
+// 計算沿行駛方向（dir=+1 順行 / dir=-1 逆行）前往目標點的正距離 [0, TOTAL_LENGTH)
+export function forwardLoopDist(fromS, toS, dir = 1) {
+  const raw = dir === 1 ? (wrapS(toS) - wrapS(fromS)) : (wrapS(fromS) - wrapS(toS));
+  return ((raw % TOTAL_LENGTH) + TOTAL_LENGTH) % TOTAL_LENGTH;
+}
+
+// 站點清單（全線 38 站，順行 C1 籬仔內 → C37 輕軌機廠 → C1 閉合）
+export const STATIONS = ROUTE_DATA.stations.map((st) => ({
+  id: st.id,
+  name: st.name,
+  tag: st.id === "C11" ? "全線唯一高架站・愛河灣" : `高雄輕軌環狀線 ${st.id}`,
+  biome: st.id === "C11" ? "bay_viaduct" : "urban_osm",
+  s: st.s,
+  x: st.x,
+  z: st.z,
+  lat: st.lat,
+  lon: st.lon,
+  platformSide: st.platformSide || "left",
+  limit: st.limit || 25,
+  desc: `OpenStreetMap 真實座標車站（${st.lat.toFixed(4)}, ${st.lon.toFixed(4)}）`,
+}));
+
+// ---------- 真實高架坡度（C10 光榮碼頭 ~ C12 駁二大義 跨愛河灣高架橋） ----------
+export function elevationAtS(sRaw) {
+  const s = wrapS(sRaw);
+  const { rampUpStart, crestStart, crestEnd, rampDownEnd, height } = VIADUCT;
+  if (s <= rampUpStart || s >= rampDownEnd) return 0;
+  if (s < crestStart) {
+    const t = (s - rampUpStart) / Math.max(1, crestStart - rampUpStart);
+    return height * (0.5 - 0.5 * Math.cos(t * Math.PI));
   }
-  if (s <= 2480) return 7.2;
-  const t = (s - 2480) / 240;
-  return 7.2 * (0.5 + 0.5 * Math.cos(t * Math.PI));
+  if (s <= crestEnd) return height;
+  const t = (s - crestEnd) / Math.max(1, rampDownEnd - crestEnd);
+  return height * (0.5 + 0.5 * Math.cos(t * Math.PI));
 }
 
-export function getBiomeAtS(s) {
-  if (s < 340) return "urban_bridge";
-  if (s < 900) return "boulevard_mall";
-  if (s < 1440) return "harbor_expo";
-  if (s < 1940) return "harbor_cruise";
-  if (s < 2680) return "bay_viaduct";
-  if (s < 3160) return "pier2_art";
-  if (s < 3620) return "hamasen_park";
-  if (s < 4200) return "totoro_tunnel";
-  if (s < 4840) return "love_river_heart";
-  return "dashun_raintree";
+export function getBiomeAtS(sRaw) {
+  const s = wrapS(sRaw);
+  if (s >= VIADUCT.rampUpStart - 120 && s <= VIADUCT.rampDownEnd + 120) return "bay_viaduct";
+  return "urban_osm";
 }
 
-// 預先積分建立 1m 精度的軌道樣本表，查詢任意 s 為 O(1)
-const STEP_M = 1.0;
-const SAMPLE_COUNT = Math.ceil(TOTAL_LENGTH / STEP_M) + 2;
+// ---------- 預計算平滑切線、Yaw 與曲率表（O(1) 查詢，接縫完全連續） ----------
 const trackX = new Float64Array(SAMPLE_COUNT);
 const trackY = new Float64Array(SAMPLE_COUNT);
 const trackZ = new Float64Array(SAMPLE_COUNT);
 const trackYaw = new Float64Array(SAMPLE_COUNT);
+const trackCurv = new Float32Array(SAMPLE_COUNT);
 
-(function buildTrackTable() {
-  let x = 0;
-  let z = 0;
-  let yaw = 0; // yaw=0 表示朝 -Z 前進（標準 Three.js 方向）
+function normalizeAngle(a) {
+  let r = a;
+  while (r > Math.PI) r -= Math.PI * 2;
+  while (r < -Math.PI) r += Math.PI * 2;
+  return r;
+}
+
+(function buildTrackTables() {
   for (let i = 0; i < SAMPLE_COUNT; i++) {
-    const s = i * STEP_M;
-    trackX[i] = x;
-    trackY[i] = elevationAtS(s);
-    trackZ[i] = z;
-    trackYaw[i] = yaw;
-    const k = curvatureAtS(s + STEP_M * 0.5);
-    const yawMid = yaw + k * STEP_M * 0.5;
-    x -= Math.sin(yawMid) * STEP_M;
-    z -= Math.cos(yawMid) * STEP_M;
-    yaw += k * STEP_M;
+    trackX[i] = FLAT_PTS[i * 2];
+    trackZ[i] = FLAT_PTS[i * 2 + 1];
+    trackY[i] = elevationAtS(i * STEP_M);
+  }
+  for (let i = 0; i < SAMPLE_COUNT; i++) {
+    const prev = (i - 1 + SAMPLE_COUNT) % SAMPLE_COUNT;
+    const next = (i + 1) % SAMPLE_COUNT;
+    const dx = trackX[next] - trackX[prev];
+    const dz = trackZ[next] - trackZ[prev];
+    // Three.js 約定：yaw=0 朝 -Z（即 dx = -sin(yaw), dz = -cos(yaw)）
+    trackYaw[i] = Math.atan2(-dx, -dz);
+  }
+  for (let i = 0; i < SAMPLE_COUNT; i++) {
+    const prev = (i - 2 + SAMPLE_COUNT) % SAMPLE_COUNT;
+    const next = (i + 2) % SAMPLE_COUNT;
+    const dyaw = normalizeAngle(trackYaw[next] - trackYaw[prev]);
+    trackCurv[i] = dyaw / (4 * STEP_M);
   }
 })();
 
+export function curvatureAtS(sRaw) {
+  const s = wrapS(sRaw);
+  const idx = Math.floor(s / STEP_M) % SAMPLE_COUNT;
+  return trackCurv[idx];
+}
+
 export function getPoseAtS(sRaw) {
-  const s = Math.max(0, Math.min(TOTAL_LENGTH, sRaw));
+  const s = wrapS(sRaw);
   const f = s / STEP_M;
-  const i0 = Math.min(SAMPLE_COUNT - 2, Math.floor(f));
-  const t = f - i0;
+  const i0 = Math.floor(f) % SAMPLE_COUNT;
+  const i1 = (i0 + 1) % SAMPLE_COUNT;
+  const t = f - Math.floor(f);
 
-  const x = trackX[i0] + (trackX[i0 + 1] - trackX[i0]) * t;
-  const y = trackY[i0] + (trackY[i0 + 1] - trackY[i0]) * t;
-  const z = trackZ[i0] + (trackZ[i0 + 1] - trackZ[i0]) * t;
+  const x = trackX[i0] + (trackX[i1] - trackX[i0]) * t;
+  const y = trackY[i0] + (trackY[i1] - trackY[i0]) * t;
+  const z = trackZ[i0] + (trackZ[i1] - trackZ[i0]) * t;
 
-  const dx = trackX[i0 + 1] - trackX[i0];
-  const dy = trackY[i0 + 1] - trackY[i0];
-  const dz = trackZ[i0 + 1] - trackZ[i0];
+  const dx = trackX[i1] - trackX[i0];
+  const dy = trackY[i1] - trackY[i0];
+  const dz = trackZ[i1] - trackZ[i0];
   const tangent = new THREE.Vector3(dx, dy, dz).normalize();
   const up = new THREE.Vector3(0, 1, 0);
   const right = new THREE.Vector3().crossVectors(tangent, up).normalize();
   const pos = new THREE.Vector3(x, y, z);
-  const yaw = trackYaw[i0] + (trackYaw[i0 + 1] - trackYaw[i0]) * t;
+
+  const dYaw = normalizeAngle(trackYaw[i1] - trackYaw[i0]);
+  const yaw = trackYaw[i0] + dYaw * t;
   return { pos, tangent, right, up, yaw, s };
 }
 
-// ---------- 平交路口與專用五態白燈號誌（高架段 C11 無平交路口！） ----------
+// ---------- 全線 63 處真實 OpenStreetMap 平交路口與五態白燈號誌 ----------
 export function createTop10Signals() {
-  return [
-    { name: "中山三路口", stopS: 230, sEnd: 262, limit: 35, bellS: 214, state: "go_solid", callTriggered: false, timer: 0, passed: false, belled: false },
-    { name: "時代大道口", stopS: 465, sEnd: 495, limit: 35, bellS: 450, state: "stop_bar", callTriggered: false, timer: 0, passed: false, belled: false },
-    { name: "成功二路口", stopS: 920, sEnd: 952, limit: 35, bellS: 904, state: "go_solid", callTriggered: false, timer: 0, passed: false, belled: false, hasHazard: true },
-    { name: "新光路口", stopS: 1460, sEnd: 1490, limit: 35, bellS: 1444, state: "stop_bar", callTriggered: false, timer: 0, passed: false, belled: false },
-    { name: "大義街口", stopS: 2770, sEnd: 2798, limit: 30, bellS: 2755, state: "go_solid", callTriggered: false, timer: 0, passed: false, belled: false, hasHazard: true },
-    { name: "公園二路口", stopS: 3180, sEnd: 3208, limit: 35, bellS: 3164, state: "stop_bar", callTriggered: false, timer: 0, passed: false, belled: false },
-    { name: "美術館路口", stopS: 3650, sEnd: 3680, limit: 30, bellS: 3634, state: "go_solid", callTriggered: false, timer: 0, passed: false, belled: false },
-    { name: "博愛一路口", stopS: 4380, sEnd: 4416, limit: 30, bellS: 4364, state: "stop_bar", callTriggered: false, timer: 0, passed: false, belled: false, hasHazard: true },
-    { name: "鼎山街口", stopS: 4960, sEnd: 4994, limit: 30, bellS: 4944, state: "go_solid", callTriggered: false, timer: 0, passed: false, belled: false },
-  ];
+  return ROUTE_DATA.crossings.map((c, idx) => ({
+    name: c.name,
+    stopS: wrapS(c.s - 14),
+    sEnd: wrapS(c.s + 16),
+    limit: 35,
+    bellS: wrapS(c.s - 30),
+    state: idx % 2 === 0 ? "go_solid" : "stop_bar",
+    callTriggered: false,
+    timer: c.phase || 0,
+    passed: false,
+    belled: false,
+    hasHazard: idx % 5 === 2,
+  }));
 }
 
-// ---------- 動態限速查詢（進站 25、路口 30-35、高架與直道 45-50 km/h） ----------
-export function getSpeedLimitAtS(s, signals) {
+// ---------- 動態限速查詢（進站 25、路口 35、急彎降速、直道 45 km/h） ----------
+export function getSpeedLimitAtS(sRaw, signals) {
+  const s = wrapS(sRaw);
   for (const st of STATIONS) {
-    if (s >= st.s - 55 && s <= st.s + 35) return st.limit;
+    const d = signedLoopDelta(st.s, s);
+    if (d >= -55 && d <= 35) return st.limit;
   }
   for (const sig of signals) {
-    if (s >= sig.stopS - 40 && s <= sig.sEnd + 10) return sig.limit;
+    const d = signedLoopDelta(sig.stopS, s);
+    if (d >= -40 && d <= 40) return sig.limit;
   }
   const curv = Math.abs(curvatureAtS(s));
-  if (curv > 0.003) return 35;
-  if (s >= 2050 && s <= 2550) return 45; // 愛河灣高架橋段
-  if (s >= 3680 && s <= 3980) return 35; // 龍貓隧道賞景區
+  if (curv > 0.008) return 25;
+  if (curv > 0.004) return 35;
   return 45;
 }

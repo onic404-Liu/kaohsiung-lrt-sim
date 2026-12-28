@@ -15,12 +15,15 @@ import {
   curvatureAtS,
   createTop10Signals,
   getSpeedLimitAtS,
+  wrapS,
+  signedLoopDelta,
 } from "./modules/route_top10.js";
 import { buildModularWorld } from "./modules/scenery.js";
 import { buildAllHeroStations } from "./modules/stations.js";
 import { createCityTraffic } from "./modules/traffic.js";
 import { createPlayerTrain } from "./modules/player_train.js";
 import { loadCockpitGlb } from "./modules/asset_loader.js";
+import { createLoopMinimap } from "./modules/minimap.js";
 
 // ---------- 舊版瀏覽器原生 dialog / command 兼容 ----------
 if (!("closedBy" in HTMLDialogElement.prototype)) {
@@ -482,6 +485,10 @@ class LrtSimulatorV7 {
     this.heroStations = buildAllHeroStations(this.scene);
     this.traffic = createCityTraffic(this.scene, this.signals);
     this.playerTrain = createPlayerTrain(this.scene);
+    this.minimap = createLoopMinimap(
+      document.getElementById("minimap-canvas"),
+      document.getElementById("minimap-mode")
+    );
     this.boardingStationIdx = -1;
 
     this.taxiMesh = this.build3dTaxi();
@@ -783,18 +790,11 @@ class LrtSimulatorV7 {
   }
 
   jumpToStation(idx, announce = true) {
-    const safeIdx = Math.max(0, Math.min(STATIONS.length - 1, idx));
+    const safeIdx = ((idx % STATIONS.length) + STATIONS.length) % STATIONS.length;
     const st = STATIONS[safeIdx];
-    const isEnd = (this.routeDir === 1 && safeIdx === STATIONS.length - 1) || (this.routeDir === -1 && safeIdx === 0);
     this.currentStationIdx = safeIdx;
-
-    if (isEnd) {
-      this.s = st.s - 180 * this.routeDir;
-      this.targetStationIdx = safeIdx;
-    } else {
-      this.s = st.s + 2.0 * this.routeDir;
-      this.targetStationIdx = safeIdx + this.routeDir;
-    }
+    this.s = wrapS(st.s + 2.0 * this.routeDir);
+    this.targetStationIdx = (safeIdx + this.routeDir + STATIONS.length) % STATIONS.length;
 
     this.speed = 0;
     this.direction = 1;
@@ -815,8 +815,8 @@ class LrtSimulatorV7 {
     this.taxiMesh.visible = false;
 
     for (const sig of this.signals) {
-      const dist = (this.getSignalStopS(sig) - this.s) * this.routeDir;
-      if (dist >= -5) {
+      const dist = signedLoopDelta(this.s, this.getSignalStopS(sig)) * this.routeDir;
+      if (dist >= -5 && dist < 4000) {
         sig.passed = false;
         sig.belled = false;
         sig.callTriggered = false;
@@ -1253,7 +1253,7 @@ class LrtSimulatorV7 {
 
   canOpenDoors() {
     const tgt = STATIONS[this.targetStationIdx];
-    const remM = (tgt.s - this.s) * this.routeDir;
+    const remM = signedLoopDelta(this.s, tgt.s) * this.routeDir;
     return !this.testMode && !this.stationSettled && !this.doorOpened && this.speed * 3.6 <= 0.1 && remM <= 22 && remM >= -16;
   }
 
@@ -1342,8 +1342,13 @@ class LrtSimulatorV7 {
     const blink = Math.floor(performance.now() / 420) % 2 === 0;
     for (const sig of this.signals) {
       const stopS = this.getSignalStopS(sig);
-      const dist = (stopS - this.s) * this.routeDir;
-      if (!sig.passed && dist < -3.0) {
+      const dist = signedLoopDelta(this.s, stopS) * this.routeDir;
+      if (dist > 400 && sig.passed) {
+        sig.passed = false;
+        sig.callTriggered = false;
+        sig.belled = false;
+      }
+      if (!sig.passed && dist < -3.0 && dist > -60.0) {
         sig.passed = true;
         if (!this.testMode && (sig.state === "stop_bar" || sig.state === "confirm_flash")) {
           this.triggerSeriousWarning("闖越橫線紅燈", sig.name);
@@ -1370,7 +1375,7 @@ class LrtSimulatorV7 {
 
     const onCol = 0xffffff;
     const offCol = 0x20252a;
-    for (const item of this.world.signalMeshes) {
+    for (const item of this.world.signalMeshes || []) {
       const st = item.sig.state;
       item.matHor.color.setHex((st === "stop_bar" || st === "confirm_flash" || st === "prepare_solid") ? onCol : offCol);
       item.matVer.color.setHex((st === "go_solid" || (st === "go_flash" && blink)) ? onCol : offCol);
@@ -1379,17 +1384,16 @@ class LrtSimulatorV7 {
   }
 
   getNextSignal() {
-    if (this.routeDir === 1) {
-      for (const sig of this.signals) {
-        if (this.getSignalStopS(sig) >= this.s - 2.0) return sig;
-      }
-    } else {
-      for (let i = this.signals.length - 1; i >= 0; i--) {
-        const sig = this.signals[i];
-        if (this.getSignalStopS(sig) <= this.s + 2.0) return sig;
+    let best = null;
+    let bestDist = Infinity;
+    for (const sig of this.signals) {
+      const d = signedLoopDelta(this.s, this.getSignalStopS(sig)) * this.routeDir;
+      if (d >= -2.0 && d < bestDist) {
+        bestDist = d;
+        best = sig;
       }
     }
-    return null;
+    return best;
   }
 
   updateHazard(dt) {
@@ -1446,34 +1450,13 @@ class LrtSimulatorV7 {
       this.accel = 0;
       this.jerk = 0;
       this.latG = this.speed * this.speed * Math.abs(curvatureAtS(this.s));
-      this.s += this.routeDir * this.speed * dt;
-      if (this.routeDir === 1 && this.s >= TOTAL_LENGTH - 12) {
-        this.s = STATIONS[0].s + 2.0;
-        this.currentStationIdx = 0;
-        this.targetStationIdx = 1;
-      } else if (this.routeDir === -1 && this.s <= 12) {
-        this.s = STATIONS[STATIONS.length - 1].s - 2.0;
-        this.currentStationIdx = STATIONS.length - 1;
-        this.targetStationIdx = STATIONS.length - 2;
-      }
-      if (this.routeDir === 1) {
-        for (let i = STATIONS.length - 1; i >= 0; i--) {
-          if (this.s >= STATIONS[i].s - 20 && this.currentStationIdx !== i) {
-            this.currentStationIdx = i;
-            this.targetStationIdx = Math.min(STATIONS.length - 1, i + 1);
-            this.updateRouteHud();
-            break;
-          }
-        }
-      } else {
-        for (let i = 0; i < STATIONS.length; i++) {
-          if (this.s <= STATIONS[i].s + 20 && this.currentStationIdx !== i) {
-            this.currentStationIdx = i;
-            this.targetStationIdx = Math.max(0, i - 1);
-            this.updateRouteHud();
-            break;
-          }
-        }
+      this.s = wrapS(this.s + this.routeDir * this.speed * dt);
+      const tgtSt = STATIONS[this.targetStationIdx];
+      const remLoop = signedLoopDelta(this.s, tgtSt.s) * this.routeDir;
+      if (remLoop <= 12 && remLoop > -200) {
+        this.currentStationIdx = this.targetStationIdx;
+        this.targetStationIdx = (this.currentStationIdx + this.routeDir + STATIONS.length) % STATIONS.length;
+        this.updateRouteHud();
       }
       this.audio.updateMotor(this.speed * 3.6);
       this.camPitch = 0;
@@ -1529,31 +1512,10 @@ class LrtSimulatorV7 {
       this.accel = 0;
     }
 
-    // 路線邊界緩衝止衝擋
+    // 閉合環狀線無縫繞圈（跨過 C37 -> C1 或 C1 -> C37 自動連續循環！）
     const moveDir = this.routeDir * this.direction;
-    const nextS = this.s + moveDir * this.speed * dt;
-    const minS = 4.0;
-    const maxS = TOTAL_LENGTH - 8.0;
-    if (nextS <= minS && moveDir === -1) {
-      this.s = minS; this.speed = 0; this.accel = 0; this.jerk = 0;
-      if (this.handleVal > 0) this.setHandle(0, false);
-      if (!this.bufferWarned) {
-        this.bufferWarned = true;
-        this.audio.playWarnBeep();
-        this.showToast("已抵達路線端點止衝擋，請切換前進／倒車方向", 2.6);
-      }
-    } else if (nextS >= maxS && moveDir === 1) {
-      this.s = maxS; this.speed = 0; this.accel = 0; this.jerk = 0;
-      if (this.handleVal > 0) this.setHandle(0, false);
-      if (!this.bufferWarned) {
-        this.bufferWarned = true;
-        this.audio.playWarnBeep();
-        this.showToast("已抵達路線端點止衝擋，請重來或切換方向", 2.6);
-      }
-    } else {
-      this.s = nextS;
-      this.bufferWarned = false;
-    }
+    this.s = wrapS(this.s + moveDir * this.speed * dt);
+    this.bufferWarned = false;
 
     const speedKmh = this.speed * 3.6;
     this.audio.updateMotor(speedKmh);
@@ -1594,7 +1556,7 @@ class LrtSimulatorV7 {
 
     // 過走偵測
     const tgt = STATIONS[this.targetStationIdx];
-    const remM = (tgt.s - this.s) * this.routeDir;
+    const remM = signedLoopDelta(this.s, tgt.s) * this.routeDir;
     if (remM < -10.0 && !this.overshootWarned && !this.stationSettled && this.speed > 0.5) {
       this.overshootWarned = true;
       this.triggerSeriousWarning("超出停止線", `已過走 ${tgt.id} ${Math.abs(remM).toFixed(1)} m`);
@@ -1674,7 +1636,7 @@ class LrtSimulatorV7 {
 
     if (this.cameraMode === "cockpit" || this.cameraMode === "front") {
       eye.y += 2.15 + this.camShake;
-      const ahead = this.getTrackPose(Math.max(0, Math.min(TOTAL_LENGTH, this.s + 22 * this.routeDir)));
+      const ahead = this.getTrackPose(wrapS(this.s + 22 * this.routeDir));
       lookTarget.copy(ahead.pos);
       lookTarget.y += 1.65 + this.camPitch * 0.28;
     } else if (this.cameraMode === "side") {
@@ -1692,7 +1654,7 @@ class LrtSimulatorV7 {
       lookTarget.copy(center);
     } else if (this.cameraMode === "back") {
       eye.y += 2.3 + this.camShake;
-      const behind = this.getTrackPose(Math.max(0, Math.min(TOTAL_LENGTH, this.s - 22 * this.routeDir)));
+      const behind = this.getTrackPose(wrapS(this.s - 22 * this.routeDir));
       lookTarget.copy(behind.pos);
       lookTarget.y += 1.8;
     } else if (this.cameraMode === "cabin") {
@@ -1716,7 +1678,7 @@ class LrtSimulatorV7 {
     if (this.cabAnchor) {
       const cabPos = pose.pos.clone();
       cabPos.y += 2.15 + this.camShake;
-      const ahead = this.getTrackPose(Math.max(0, Math.min(TOTAL_LENGTH, this.s + 22 * this.routeDir)));
+      const ahead = this.getTrackPose(wrapS(this.s + 22 * this.routeDir));
       const cabLook = ahead.pos.clone();
       cabLook.y += 1.65 + this.camPitch * 0.28;
       this.cabAnchor.position.copy(cabPos);
@@ -1738,10 +1700,13 @@ class LrtSimulatorV7 {
     }
 
     if (this.playerTrain) {
-      const nearStation = STATIONS.some((st) => Math.abs(st.s - this.s) < 22);
+      const nearStation = STATIONS.some((st) => Math.abs(signedLoopDelta(this.s, st.s)) < 22);
       const pantoLift = (!this.testMode && nearStation && this.speed < 0.15) ? 1.0 : 0.0;
       const routeTxt = this.elRoute ? this.elRoute.textContent : "";
       this.playerTrain.update(getPoseAtS(this.s), this.accel, this.cameraMode, this.routeDir, pantoLift, routeTxt);
+    }
+    if (this.minimap) {
+      this.minimap.update(pose, STATIONS[this.targetStationIdx], this.routeDir);
     }
 
     if (this.sky) this.sky.position.copy(eye);
@@ -1869,7 +1834,7 @@ class LrtSimulatorV7 {
     const speedKmh = this.speed * 3.6;
     const limitKmh = getSpeedLimitAtS(this.s, this.signals);
     const tgt = STATIONS[this.targetStationIdx];
-    const remM = (tgt.s - this.s) * this.routeDir;
+    const remM = signedLoopDelta(this.s, tgt.s) * this.routeDir;
     const isOverspeed = !this.testMode && speedKmh > limitKmh + 5.0;
 
     // 底部中央極簡儀表（髒檢查）
@@ -1892,7 +1857,7 @@ class LrtSimulatorV7 {
     const nextSig = this.getNextSignal();
     const blink = Math.floor(performance.now() / 420) % 2 === 0;
     if (nextSig) {
-      const sd = (this.getSignalStopS(nextSig) - this.s) * this.routeDir;
+      const sd = signedLoopDelta(this.s, this.getSignalStopS(nextSig)) * this.routeDir;
       this.setTextCached("sig", this.elSigNameDist, sd >= 0 ? `${nextSig.name} ${sd.toFixed(0)}m` : `${nextSig.name} 通過中`);
       const st = nextSig.state;
       const isStop = st === "stop_bar" || st === "confirm_flash";
@@ -2007,6 +1972,11 @@ class LrtSimulatorV7 {
   }
 }
 
-window.addEventListener("DOMContentLoaded", () => {
+const bootSim = () => {
   window.__lrtSim = new LrtSimulatorV7();
-});
+};
+if (document.readyState === "loading") {
+  window.addEventListener("DOMContentLoaded", bootSim);
+} else {
+  bootSim();
+}

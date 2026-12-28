@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>高雄輕軌駕駛模擬器｜十大超人氣車站精華線</title>
+  <title>高雄輕軌駕駛模擬器｜22.95 km 全線 38 站環狀線（OSM 真實街景）</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%2322a055'/><text x='16' y='21' font-size='14' font-family='sans-serif' font-weight='bold' text-anchor='middle' fill='white'>LRT</text></svg>">
   <link rel="stylesheet" href="./style.css">
   <script type="importmap">
@@ -16,7 +16,7 @@
   </script>
 </head>
 <body>
-  <main id="sim-stage" class="sim-stage" aria-label="高雄輕軌十大超人氣車站駕駛模擬視窗">
+  <main id="sim-stage" class="sim-stage" aria-label="高雄輕軌全線 38 站環狀線駕駛模擬視窗">
     <!-- Three.js WebGL 視景（含慣性點頭俯仰震動） -->
     <div id="view-rig" class="view-rig">
       <canvas id="gl-canvas" class="sim-canvas" aria-label="輕軌駕駛室前擋風玻璃視景"></canvas>
@@ -111,6 +111,15 @@
 
       <!-- 可選即時效能監視（FPS / Draw Calls，於設定開關） -->
       <div id="perf-pill" class="glass-pill perf-pill" aria-live="off" hidden>60 FPS · 0 calls</div>
+
+      <!-- 高雄輕軌環狀線即時小地圖（點擊切換全環線 / 跟隨放大） -->
+      <aside id="minimap-card" class="glass-card minimap-card" aria-label="高雄輕軌環狀線即時小地圖">
+        <div class="minimap-head">
+          <span>環狀線地圖</span>
+          <span id="minimap-mode" class="minimap-mode">全環線</span>
+        </div>
+        <canvas id="minimap-canvas" class="minimap-canvas" title="點擊切換全環線總覽／局部跟隨"></canvas>
+      </aside>
 
       <!-- 僅於急煞／超速／過彎過快或點擊時展開的迷你車廂晃動卡 -->
       <aside id="comfort-drawer" class="glass-card comfort-drawer" aria-label="車廂乘客晃動狀態" hidden>
@@ -215,7 +224,7 @@
         <span id="atp-badge" class="atp-badge" hidden>ATP</span>
       </div>
 
-      <div class="attrib-mini">© OpenStreetMap contributors · 高雄輕軌十大熱門站精華線</div>
+      <div class="attrib-mini">© OpenStreetMap contributors · 高雄輕軌 22.95 km 全線 38 站真實環狀線</div>
     </div>
 
     <!-- ⑤ 右下角：情境互動鍵（警鈴 + 車門） -->
@@ -235,7 +244,7 @@
   <!-- 啟動載入遮罩 / 開場發車設定畫面（順行 / 逆行 + 起始站） -->
   <div id="boot-overlay" class="boot-overlay" role="status" aria-live="polite">
     <div class="boot-card start-card">
-      <div class="badge-lrt big">十大熱門站精華線</div>
+      <div class="badge-lrt big">全線 38 站真實環狀線</div>
       <h1>高雄輕軌司機員模擬器</h1>
       <div id="boot-loading">
         <p id="boot-status">正在載入 Blender 5 節 Citadis 305 列車與 10 座地標站台…</p>

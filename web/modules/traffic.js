@@ -1,12 +1,9 @@
-// 動態城市生命力模組 v8：
-// - 對向 5 節 Blender Alstom Citadis 305 列車交會
-// - 主線兩側柏油車道動態汽機車（Blender 倒角流線車漆 Clearcoat）
-// - 全線 9 處平交路口「號誌連動橫向雙向車流」：
-//     * 輕軌橫線停（stop_bar / confirm_flash）→ 橫向綠燈，汽機車連續橫越軌道！
-//     * 輕軌準備／通行（prepare_solid / go_solid）→ 橫向紅燈，未進路口者煞停排隊，已在軌道者加速淨空！
+// 動態城市生命力模組（22.95 km 環狀線全線版）：
+// - 6 列對向 Blender 5 節 Alstom Citadis 305 列車沿環狀線循環交會
+// - 玩家周邊動態汽機車與 63 處真實 OSM 平交道號誌連動橫向車流（僅啟用 ±380m 內，極致省效能！）
 
 import * as THREE from "three";
-import { TOTAL_LENGTH, getPoseAtS, elevationAtS } from "./route_top10.js";
+import { TOTAL_LENGTH, getPoseAtS, elevationAtS, wrapS, signedLoopDelta } from "./route_top10.js";
 import { loadCitadis305Template, cloneCitadis305 } from "./tram_loader.js";
 import { loadVehiclesKit, cloneWithTint } from "./asset_loader.js";
 
@@ -17,7 +14,6 @@ function makeFallbackCar(colorHex) {
     new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.35, metalness: 0.25 })
   );
   body.position.y = 0.65;
-  body.castShadow = true;
   const cab = new THREE.Mesh(
     new THREE.BoxGeometry(1.55, 0.56, 2.0),
     new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.35, metalness: 0.25 })
@@ -27,25 +23,23 @@ function makeFallbackCar(colorHex) {
   return g;
 }
 
-function hasRoadAt(s, laneSide) {
-  if (s >= 1900 && s <= 2720) return false;
-  if (laneSide < 0) return s < 1010 || (s > 2720 && s < 3250) || s > 4130;
-  return true;
-}
-
 export function createCityTraffic(scene, signals = []) {
   const group = new THREE.Group();
   scene.add(group);
 
-  // 1. 兩列對向 Blender 5 節高雄輕軌列車
-  const oncomingTrams = [
-    { mesh: new THREE.Group(), s: 360, speedMs: 9.2, ready: false },
-    { mesh: new THREE.Group(), s: 2420, speedMs: 10.2, ready: false },
-  ];
-  oncomingTrams.forEach((t) => {
-    t.mesh.visible = false;
-    group.add(t.mesh);
-  });
+  // 1. 6 列對向 Blender 5 節高雄輕軌列車均勻分布於 22.95 km 環狀線
+  const oncomingTrams = [];
+  for (let i = 0; i < 6; i++) {
+    const mesh = new THREE.Group();
+    mesh.visible = false;
+    group.add(mesh);
+    oncomingTrams.push({
+      mesh,
+      s: wrapS((i * TOTAL_LENGTH) / 6 + 320),
+      speedMs: 9.2 + (i % 3) * 0.6,
+      ready: false,
+    });
+  }
   loadCitadis305Template()
     .then((tpl) => {
       for (const t of oncomingTrams) {
@@ -56,19 +50,19 @@ export function createCityTraffic(scene, signals = []) {
     })
     .catch((err) => console.warn("Oncoming tram load error:", err));
 
-  // 2. 主線車流（32 輛）＋ 平交路口橫向雙向車流（每路口 6 輛）
+  // 2. 環繞玩家的 20 輛平行道路汽機車（隨玩家里程 ±420m 自動循環重排，全線皆有車流！）
   const sedanPalette = [0xd8dde2, 0x3b4958, 0x8d97a1, 0x8b3a3a, 0x3f6b58, 0x4b6a88, 0xe9eef0];
   const mainVehicles = [];
   const laneConfigs = [
-    { offsetR: 6.2, dir: 1, baseSpeed: 10.5 },
-    { offsetR: 10.6, dir: -1, baseSpeed: 11.2 },
-    { offsetR: -11.0, dir: 1, baseSpeed: 9.8 },
-    { offsetR: -15.0, dir: -1, baseSpeed: 10.4 },
+    { offsetR: 7.4, dir: 1, baseSpeed: 10.2 },
+    { offsetR: 11.4, dir: -1, baseSpeed: 11.0 },
+    { offsetR: -12.0, dir: 1, baseSpeed: 9.6 },
+    { offsetR: -15.8, dir: -1, baseSpeed: 10.4 },
   ];
 
-  for (let i = 0; i < 32; i++) {
+  for (let i = 0; i < 20; i++) {
     const lane = laneConfigs[i % laneConfigs.length];
-    const kind = i >= 24 || i % 7 === 3 ? "scooter" : (i % 5 === 0 ? "taxi" : (i % 8 === 2 ? "truck" : "sedan"));
+    const kind = i >= 14 || i % 6 === 3 ? "scooter" : (i % 5 === 0 ? "taxi" : (i % 7 === 2 ? "truck" : "sedan"));
     const colorHex = sedanPalette[i % sedanPalette.length];
     const holder = new THREE.Group();
     holder.add(makeFallbackCar(kind === "taxi" ? 0xf2c21a : (kind === "truck" ? 0x2c6eb5 : colorHex)));
@@ -77,148 +71,106 @@ export function createCityTraffic(scene, signals = []) {
       mesh: holder,
       kind,
       colorHex,
-      offsetR: lane.offsetR + (kind === "scooter" ? (lane.offsetR > 0 ? 1.4 : -1.2) : 0),
+      offsetR: lane.offsetR + (kind === "scooter" ? (lane.offsetR > 0 ? 1.2 : -1.2) : 0),
       dir: lane.dir,
-      speedMs: lane.baseSpeed + (kind === "scooter" ? -0.8 : (i % 4) * 1.0),
-      s: ((i * 163) % (TOTAL_LENGTH - 120)) + 60,
+      speedMs: lane.baseSpeed + (i % 3) * 0.8,
+      s: wrapS(i * 42),
     });
   }
 
-  // 橫交路口雙向車流（與輕軌五態白燈號誌即時連動！）
-  const crossVehicles = [];
-  signals.forEach((sig, sIdx) => {
-    const midS = (sig.stopS + sig.sEnd) * 0.5;
-    const pose = getPoseAtS(midS);
-    // 2 條橫交車道：dir=+1 由左往右穿越，dir=-1 由右往左穿越
-    const crossLanes = [
-      { sOff: -4.2, dir: 1, stopR: -11.2 },
-      { sOff: 4.2, dir: -1, stopR: 6.2 },
-    ];
-    crossLanes.forEach((cl, lIdx) => {
-      for (let k = 0; k < 3; k++) {
-        const pick = (sIdx + lIdx + k) % 4;
-        const kind = pick === 0 ? "taxi" : (pick === 1 ? "truck" : (pick === 2 ? "scooter" : "sedan"));
-        const colorHex = sedanPalette[(sIdx * 3 + k) % sedanPalette.length];
-        const holder = new THREE.Group();
-        holder.add(makeFallbackCar(kind === "taxi" ? 0xf2c21a : (kind === "truck" ? 0x2c6eb5 : colorHex)));
-        group.add(holder);
-        // 起始平均分布於 [-38, +34] 讓一接近紅燈路口就看得到車流正在橫越！
-        const initR = -30 + k * 20 + lIdx * 4;
-        crossVehicles.push({
-          mesh: holder,
-          kind,
-          colorHex,
-          sig,
-          basePos: pose.pos.clone().addScaledVector(pose.tangent, cl.sOff),
-          right: pose.right.clone(),
-          yaw: pose.yaw + (cl.dir > 0 ? -Math.PI / 2 : Math.PI / 2),
-          crossS: midS + cl.sOff,
-          dir: cl.dir,
-          stopR: cl.stopR,
-          offsetR: initR,
-          speedMs: 0,
-          targetSpeedMs: kind === "scooter" ? 7.8 : 8.6,
-        });
-      }
+  // 3. 動態路口橫向車流池（18 輛共用於目前玩家周邊最近的 3 個平交道，63 個路口零負擔！）
+  const crossPool = [];
+  for (let i = 0; i < 18; i++) {
+    const pick = i % 4;
+    const kind = pick === 0 ? "taxi" : (pick === 1 ? "truck" : (pick === 2 ? "scooter" : "sedan"));
+    const colorHex = sedanPalette[(i * 3) % sedanPalette.length];
+    const holder = new THREE.Group();
+    holder.add(makeFallbackCar(kind === "taxi" ? 0xf2c21a : (kind === "truck" ? 0x2c6eb5 : colorHex)));
+    holder.visible = false;
+    group.add(holder);
+    const lIdx = Math.floor((i % 6) / 3);
+    const k = i % 3;
+    crossPool.push({
+      mesh: holder,
+      kind,
+      colorHex,
+      slotIdx: Math.floor(i / 6), // 0, 1, 2
+      dir: lIdx === 0 ? 1 : -1,
+      sOff: lIdx === 0 ? -4.2 : 4.2,
+      stopR: lIdx === 0 ? -11.2 : 6.2,
+      offsetR: -28 + k * 20 + lIdx * 4,
+      speedMs: 0,
+      targetSpeedMs: kind === "scooter" ? 7.8 : 8.6,
+      lastSig: null,
+      pose: null,
     });
-  });
+  }
 
-  // 背景載入 Blender 精細車模並平滑置換所有 fallback 方塊車
+  // 非同步替換成 Blender 精雕車輛
   loadVehiclesKit()
     .then((kit) => {
-      const replaceMesh = (v) => {
-        const tpl =
+      const replace = (v) => {
+        const proto =
           v.kind === "taxi" ? kit.Veh_Taxi :
           v.kind === "truck" ? kit.Veh_Truck :
           v.kind === "scooter" ? kit.Veh_Scooter : kit.Veh_Sedan;
-        if (!tpl) return;
-        while (v.mesh.children.length > 0) v.mesh.remove(v.mesh.children[0]);
-        const fine = (v.kind === "sedan" || v.kind === "scooter")
-          ? cloneWithTint(tpl, "PaintBody", v.colorHex)
-          : tpl.clone(true);
-        v.mesh.add(fine);
+        if (!proto) return;
+        while (v.mesh.children.length) v.mesh.remove(v.mesh.children[0]);
+        const model = v.kind === "sedan" ? cloneWithTint(proto, "Paint", v.colorHex) : proto.clone(true);
+        v.mesh.add(model);
       };
-      mainVehicles.forEach(replaceMesh);
-      crossVehicles.forEach(replaceMesh);
+      mainVehicles.forEach(replace);
+      crossPool.forEach(replace);
     })
-    .catch((err) => console.warn("Vehicles GLB load fallback:", err));
+    .catch((err) => console.warn("Failed to upgrade vehicles to Blender GLB:", err));
 
-  let maxActiveCars = mainVehicles.length;
-  let maxActiveTrams = oncomingTrams.length;
+  let activeMainCount = mainVehicles.length;
 
   return {
     setDensity(level) {
-      if (level === "high") {
-        maxActiveCars = mainVehicles.length;
-        maxActiveTrams = oncomingTrams.length;
-      } else if (level === "medium") {
-        maxActiveCars = 16;
-        maxActiveTrams = 2;
-      } else {
-        maxActiveCars = 8;
-        maxActiveTrams = 1;
-      }
-    },
-
-    // 供主程式判定玩家闖紅燈時是否撞上正在橫越軌道的車輛
-    checkCrossCollision(playerS, routeDir = 1) {
-      const myTrackR = routeDir === 1 ? 0 : -5.35;
-      for (const cv of crossVehicles) {
-        if (!cv.mesh.visible) continue;
-        if (Math.abs(cv.crossS - playerS) < 3.6 && Math.abs(cv.offsetR - myTrackR) < 2.35) {
-          return cv.sig.name;
-        }
-      }
-      return null;
-    },
-
-    update(dt, playerS, routeDir = 1) {
-      // 1. 對向輕軌列車（零 clone + 上下橋雙點坡度俯仰貼合，絕不穿進橋面！）
-      const oncomingOffsetR = routeDir === 1 ? -5.35 : 0;
-      const oncomingMoveDir = routeDir === 1 ? -1 : 1;
-      oncomingTrams.forEach((tram, idx) => {
-        const active = tram.ready && idx < maxActiveTrams;
-        tram.mesh.visible = active;
-        if (!active) return;
-        tram.s += oncomingMoveDir * tram.speedMs * dt;
-        if (routeDir === 1) {
-          if (tram.s < playerS - 180 || tram.s > playerS + 900 || tram.s < 20) {
-            tram.s = Math.min(TOTAL_LENGTH - 60, playerS + 320 + Math.random() * 240);
-          }
-        } else {
-          if (tram.s > playerS + 180 || tram.s < playerS - 900 || tram.s > TOTAL_LENGTH - 20) {
-            tram.s = Math.max(60, playerS - (320 + Math.random() * 240));
-          }
-        }
-        const pose = getPoseAtS(tram.s);
-        const yFront = elevationAtS(tram.s + oncomingMoveDir * 16.7);
-        const yMid = elevationAtS(tram.s);
-        const yRear = elevationAtS(tram.s - oncomingMoveDir * 16.7);
-        const pitch = Math.atan2(yFront - yRear, 33.4);
-        const yCenter = Math.max(yMid, 0.5 * (yFront + yRear)) + 0.11;
-
-        tram.mesh.rotation.order = "YXZ";
-        tram.mesh.position.set(
-          pose.pos.x + pose.right.x * oncomingOffsetR,
-          yCenter,
-          pose.pos.z + pose.right.z * oncomingOffsetR
-        );
-        tram.mesh.rotation.y = routeDir === 1 ? pose.yaw + Math.PI : pose.yaw;
-        tram.mesh.rotation.x = pitch;
-      });
-
-      // 2. 主線兩側伴行車流（縮短至 320m 剔除、零 clone）
+      activeMainCount = level === "high" ? mainVehicles.length : (level === "medium" ? 12 : 6);
       mainVehicles.forEach((v, idx) => {
-        if (idx >= maxActiveCars) {
-          v.mesh.visible = false;
-          return;
+        if (idx >= activeMainCount) v.mesh.visible = false;
+      });
+    },
+    update(dt, playerS, routeDir = 1) {
+      // A. 更新 6 列對向環狀列車（含高架坡度貼合與 ±750m 視距剔除）
+      for (const t of oncomingTrams) {
+        t.s = wrapS(t.s - routeDir * t.speedMs * dt);
+        const dist = Math.abs(signedLoopDelta(playerS, t.s));
+        if (!t.ready || dist > 750) {
+          t.mesh.visible = false;
+          continue;
         }
-        v.s += v.dir * v.speedMs * dt;
-        if (v.s < 25) v.s = TOTAL_LENGTH - 40;
-        if (v.s > TOTAL_LENGTH - 25) v.s = 40;
-        const visible = hasRoadAt(v.s, Math.sign(v.offsetR)) && Math.abs(v.s - playerS) < 320;
-        v.mesh.visible = visible;
-        if (!visible) return;
+        t.mesh.visible = true;
+        const pMid = getPoseAtS(t.s);
+        const yFront = elevationAtS(t.s - routeDir * 16.7);
+        const yRear = elevationAtS(t.s + routeDir * 16.7);
+        const pitch = Math.atan2(yFront - yRear, 33.4);
+        const trackOff = routeDir === 1 ? -5.35 : 0;
+        t.mesh.position.set(
+          pMid.pos.x + pMid.right.x * trackOff,
+          pMid.pos.y + 0.11,
+          pMid.pos.z + pMid.right.z * trackOff
+        );
+        t.mesh.rotation.order = "YXZ";
+        t.mesh.rotation.y = routeDir === 1 ? pMid.yaw + Math.PI : pMid.yaw;
+        t.mesh.rotation.x = pitch;
+      }
+
+      // B. 更新環繞玩家的平行汽機車
+      for (let idx = 0; idx < mainVehicles.length; idx++) {
+        const v = mainVehicles[idx];
+        if (idx >= activeMainCount) { v.mesh.visible = false; continue; }
+        v.s = wrapS(v.s + v.dir * v.speedMs * dt);
+        let rel = signedLoopDelta(playerS, v.s);
+        if (rel > 420) v.s = wrapS(playerS - 400);
+        else if (rel < -420) v.s = wrapS(playerS + 400);
+        if (elevationAtS(v.s) > 0.35) {
+          v.mesh.visible = false;
+          continue;
+        }
+        v.mesh.visible = true;
         const pose = getPoseAtS(v.s);
         v.mesh.position.set(
           pose.pos.x + pose.right.x * v.offsetR,
@@ -226,39 +178,55 @@ export function createCityTraffic(scene, signals = []) {
           pose.pos.z + pose.right.z * v.offsetR
         );
         v.mesh.rotation.y = v.dir > 0 ? pose.yaw : pose.yaw + Math.PI;
-      });
+      }
 
-      // 3. 平交路口橫向號誌連動車流（縮短至 220m 剔除、零 clone）
-      crossVehicles.forEach((cv) => {
-        const near = Math.abs(cv.crossS - playerS) < 220;
-        cv.mesh.visible = near;
-        if (!near) return;
+      // C. 找出玩家附近 ±360m 內最近的 3 個平交道，驅動橫向雙向車流
+      const nearbySigs = [];
+      for (const sig of signals) {
+        const d = Math.abs(signedLoopDelta(playerS, sig.stopS));
+        if (d < 360) nearbySigs.push({ sig, d });
+      }
+      nearbySigs.sort((a, b) => a.d - b.d);
 
-        const lrtRed = cv.sig.state === "stop_bar" || cv.sig.state === "confirm_flash";
-        let desire = cv.targetSpeedMs;
-
-        if (!lrtRed) {
-          const distToStop = (cv.stopR - cv.offsetR) * cv.dir;
-          if (distToStop >= -0.5 && distToStop < 16.0) {
-            desire = Math.max(0, (distToStop / 10.0) * cv.targetSpeedMs - 0.8);
-            if (distToStop < 1.2) desire = 0;
-          } else if (distToStop < -0.5 && cv.offsetR > -11.5 && cv.offsetR < 6.5) {
-            desire = cv.targetSpeedMs * 1.25;
-          }
+      for (const cv of crossPool) {
+        const entry = nearbySigs[cv.slotIdx];
+        if (!entry) {
+          cv.mesh.visible = false;
+          cv.lastSig = null;
+          continue;
         }
-
-        cv.speedMs += (desire - cv.speedMs) * Math.min(1, dt * 4.5);
+        const sig = entry.sig;
+        if (cv.lastSig !== sig) {
+          cv.lastSig = sig;
+          cv.pose = getPoseAtS(wrapS(sig.stopS + 14));
+        }
+        const pose = cv.pose;
+        if (pose.pos.y > 0.35) {
+          cv.mesh.visible = false;
+          continue;
+        }
+        cv.mesh.visible = true;
+        const crossGreen = sig.state === "stop_bar" || sig.state === "confirm_flash";
+        const distToStop = (cv.stopR - cv.offsetR) * cv.dir;
+        const onTrack = cv.offsetR > -9.2 && cv.offsetR < 4.5;
+        let desiredSpeed = cv.targetSpeedMs;
+        if (!crossGreen) {
+          if (onTrack) desiredSpeed = cv.targetSpeedMs * 1.25;
+          else if (distToStop > 0 && distToStop < 16) desiredSpeed = Math.max(0, (distToStop - 1.5) * 0.6);
+          else if (distToStop >= -1.2 && distToStop <= 1.2) desiredSpeed = 0;
+        }
+        cv.speedMs += (desiredSpeed - cv.speedMs) * Math.min(1, dt * 4.5);
         cv.offsetR += cv.dir * cv.speedMs * dt;
-        if (cv.dir > 0 && cv.offsetR > 38) cv.offsetR = -42;
-        if (cv.dir < 0 && cv.offsetR < -42) cv.offsetR = 38;
+        if (cv.dir > 0 && cv.offsetR > 42) cv.offsetR = -42;
+        if (cv.dir < 0 && cv.offsetR < -42) cv.offsetR = 42;
 
         cv.mesh.position.set(
-          cv.basePos.x + cv.right.x * cv.offsetR,
-          cv.basePos.y,
-          cv.basePos.z + cv.right.z * cv.offsetR
+          pose.pos.x + pose.tangent.x * cv.sOff + pose.right.x * cv.offsetR,
+          pose.pos.y,
+          pose.pos.z + pose.tangent.z * cv.sOff + pose.right.z * cv.offsetR
         );
-        cv.mesh.rotation.y = cv.yaw;
-      });
+        cv.mesh.rotation.y = pose.yaw + (cv.dir > 0 ? -Math.PI / 2 : Math.PI / 2);
+      }
     },
   };
 }

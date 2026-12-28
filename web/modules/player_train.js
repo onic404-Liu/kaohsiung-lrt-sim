@@ -11,8 +11,6 @@ export function createPlayerTrain(scene) {
   const interior = new THREE.Group();
   root.add(exterior, interior);
 
-  const matWhite = new THREE.MeshStandardMaterial({ color: 0xf2f5f4, roughness: 0.3, metalness: 0.15 });
-  const matGreen = new THREE.MeshStandardMaterial({ color: 0x22a055, roughness: 0.35, metalness: 0.12 });
   const matGlass = new THREE.MeshStandardMaterial({
     color: 0x7cb0ca,
     roughness: 0.12,
@@ -21,9 +19,6 @@ export function createPlayerTrain(scene) {
     opacity: 0.32,
   });
   const matBellows = new THREE.MeshLambertMaterial({ color: 0x2b3136 });
-  const matHead = new THREE.MeshBasicMaterial({ color: 0xfff8cf });
-  const matTail = new THREE.MeshBasicMaterial({ color: 0xff3b30 });
-  const matRoofAc = new THREE.MeshLambertMaterial({ color: 0xd9e0e3 });
 
   // ---------- 1. 載入 Blender 精雕 5 節 Alstom Citadis 305 外觀（供俯視視角） ----------
   let glbTram = null;

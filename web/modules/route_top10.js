@@ -196,11 +196,6 @@ export function getPoseAtS(sRaw) {
   return { pos, tangent, right, up, yaw, s };
 }
 
-export function pointOffsetAtS(s, rightM = 0, upM = 0) {
-  const p = getPoseAtS(s);
-  return p.pos.clone().addScaledVector(p.right, rightM).add(new THREE.Vector3(0, upM, 0));
-}
-
 // ---------- 平交路口與專用五態白燈號誌（高架段 C11 無平交路口！） ----------
 export function createTop10Signals() {
   return [
@@ -229,24 +224,4 @@ export function getSpeedLimitAtS(s, signals) {
   if (s >= 2050 && s <= 2550) return 45; // 愛河灣高架橋段
   if (s >= 3680 && s <= 3980) return 35; // 龍貓隧道賞景區
   return 45;
-}
-
-export function getZoneLabelAtS(s) {
-  for (const st of STATIONS) {
-    if (Math.abs(s - st.s) < 65) return `${st.id} ${st.name}站 · ${st.tag}`;
-  }
-  const b = getBiomeAtS(s);
-  const map = {
-    urban_bridge: "前鎮凱旋凱旋四路綠廊",
-    boulevard_mall: "時代大道林蔭走廊",
-    harbor_expo: "亞洲新灣區成功二路",
-    harbor_cruise: "高雄港海邊路水岸段",
-    bay_viaduct: "愛河灣高架輕軌橋（高流海景）",
-    pier2_art: "駁二藝術特區港濱綠道",
-    hamasen_park: "哈瑪星百年鐵道文化園區",
-    totoro_tunnel: "美術館小葉欖仁「龍貓隧道」",
-    love_river_heart: "愛河之心如意湖景觀彎道",
-    dashun_raintree: "大順二路雨豆樹綠色隧道",
-  };
-  return map[b] || "高雄輕軌精華線";
 }

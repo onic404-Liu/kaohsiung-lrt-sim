@@ -1761,7 +1761,6 @@ class LrtSimulatorV7 {
     } else {
       this.renderer.render(this.scene, this.camera);
     }
-    this._lastDrawCalls = this.renderer.info.render.calls;
     this.drawFxAndArOverlay(simDt);
   }
 

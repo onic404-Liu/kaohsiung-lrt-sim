@@ -247,43 +247,7 @@ export function makeBuildingFacadeTextures() {
   };
 }
 
-// 4. 柔和葉片透光樹冠貼圖（Alpha Cutout，告別硬邦邦的幾何多面體球！）
-export function makeFoliageCardTexture() {
-  const rand = mulberry32(404);
-  const c = document.createElement("canvas");
-  c.width = 256;
-  c.height = 256;
-  const ctx = c.getContext("2d");
-  ctx.clearRect(0, 0, 256, 256);
-
-  // 多簇有機交疊的葉群
-  for (let i = 0; i < 62; i++) {
-    const ang = rand() * Math.PI * 2;
-    const dist = Math.sqrt(rand()) * 78;
-    const lx = 128 + Math.cos(ang) * dist;
-    const ly = 128 + Math.sin(ang) * dist * 0.85;
-    const rx = 16 + rand() * 20;
-    const ry = 10 + rand() * 14;
-    const rot = rand() * Math.PI;
-    const l = 38 + Math.floor(rand() * 22);
-    const s = 32 + Math.floor(rand() * 18);
-    ctx.save();
-    ctx.translate(lx, ly);
-    ctx.rotate(rot);
-    ctx.fillStyle = `hsl(${96 + rand() * 24}, ${s}%, ${l}%)`;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  }
-
-  const tex = finalizeTex(c, 1, 1, true);
-  tex.wrapS = THREE.ClampToEdgeWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping;
-  return tex;
-}
-
-// 5. 流動水面波紋 Bump 貼圖
+// 4. 流動水面波紋 Bump 貼圖
 export function makeWaterBumpTexture() {
   const rand = mulberry32(505);
   const c = document.createElement("canvas");

@@ -655,7 +655,7 @@ class LrtSimulatorV7 {
     if (level === "high") {
       this.renderer.shadowMap.enabled = true;
       this.sunLight.castShadow = true;
-      this.sunLight.shadow.mapSize.set(1024, 1024);
+      this.sunLight.shadow.mapSize.set(2048, 2048);
       if (this.sunLight.shadow.map) { this.sunLight.shadow.map.dispose(); this.sunLight.shadow.map = null; }
       this.scene.environment = this.envTex;
       this.scene.fog.density = 0.00072;

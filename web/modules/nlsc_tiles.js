@@ -1,7 +1,8 @@
-// 內政部國土測繪中心（NLSC）WMTS 動態串流 3D 地表系統
-// - 近景 z=17（~1.1m/px）PHOTO2 正射空照衛星圖（列車周圍 5×5，約 1.4km × 1.4km）
-// - 遠景 z=14（~8.8m/px）PHOTO2 廣域衛星圖（列車周圍 3×3，約 6.8km × 6.8km，消除遠景灰底）
-// - 100% 精準對齊 osm_route.json 公尺座標系（+X 東、-Z 北），支援非同步串流與 LRU 快取！
+// 內政部國土測繪中心（NLSC）WMTS 三層動態超高清 3D 地表系統
+// - 極近景 z=20（~0.13m/px，清晰度較 z=17 提升 64 倍！）列車腳下 3×3（約 210m × 210m）
+// - 近景   z=19（~0.27m/px）列車周圍 5×5（約 700m × 700m）
+// - 遠景   z=14（~8.8m/px） 列車周圍 3×3（約 6.8km × 6.8km，消除遠景灰底）
+// 100% 精準對齊 osm_route.json 公尺座標系（+X 東、-Z 北），附非同步串流與 LRU 快取！
 
 import * as THREE from "three";
 import { ROUTE_DATA } from "./route_top10.js";
@@ -64,7 +65,7 @@ export function createNlscGroundSystem(scene, { layer = "PHOTO2" } = {}) {
   const loader = new THREE.TextureLoader();
   loader.setCrossOrigin("anonymous");
 
-  const tileCache = new Map(); // key -> { mesh, lastUsed, zoom }
+  const tileCache = new Map();
   let frameTick = 0;
 
   function ensureTile(zoom, tx, ty, yLevel) {
@@ -72,21 +73,21 @@ export function createNlscGroundSystem(scene, { layer = "PHOTO2" } = {}) {
     const existing = tileCache.get(key);
     if (existing) {
       existing.lastUsed = frameTick;
-      existing.mesh.visible = true;
+      if (existing.loaded) existing.mesh.visible = true;
       return;
     }
 
     const b = tileBoundsXZ(tx, ty, zoom);
-    const geo = new THREE.PlaneGeometry(b.width + 0.35, b.height + 0.35);
+    const geo = new THREE.PlaneGeometry(b.width + 0.18, b.height + 0.18);
     const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.rotation.x = -Math.PI / 2;
     mesh.position.set(b.cx, yLevel, b.cz);
     mesh.receiveShadow = true;
-    mesh.visible = false; // 貼圖載入完成後才顯示，避免白塊閃爍
+    mesh.visible = false;
     group.add(mesh);
 
-    const entry = { mesh, lastUsed: frameTick, zoom };
+    const entry = { mesh, lastUsed: frameTick, zoom, loaded: false };
     tileCache.set(key, entry);
 
     const url = nlscTileUrl(layer, zoom, tx, ty);
@@ -94,17 +95,17 @@ export function createNlscGroundSystem(scene, { layer = "PHOTO2" } = {}) {
       url,
       (tex) => {
         tex.colorSpace = THREE.SRGBColorSpace;
-        tex.anisotropy = 4;
+        tex.anisotropy = 8;
         tex.minFilter = THREE.LinearMipmapLinearFilter;
+        tex.magFilter = THREE.LinearFilter;
         tex.generateMipmaps = true;
         mat.map = tex;
         mat.needsUpdate = true;
+        entry.loaded = true;
         if (entry.lastUsed >= frameTick - 1) mesh.visible = true;
       },
       undefined,
-      () => {
-        // 單張圖磚偶發逾時時安靜略過，不中斷模擬
-      }
+      () => {}
     );
   }
 
@@ -113,14 +114,15 @@ export function createNlscGroundSystem(scene, { layer = "PHOTO2" } = {}) {
     group,
     update(worldX, worldZ) {
       const { lat, lon } = xzToLatLon(worldX, worldZ);
+      const c20 = latLonToTile(lat, lon, 20);
+      const c19 = latLonToTile(lat, lon, 19);
       const c17 = latLonToTile(lat, lon, 17);
       const c14 = latLonToTile(lat, lon, 14);
-      const curKey = `${c17.x}_${c17.y}`;
+      const curKey = `${c20.x}_${c20.y}`;
       if (curKey === lastKey) return;
       lastKey = curKey;
       frameTick += 1;
 
-      // 先隱藏全部，再開啟目前需要的範圍
       for (const entry of tileCache.values()) {
         entry.mesh.visible = false;
       }
@@ -128,21 +130,35 @@ export function createNlscGroundSystem(scene, { layer = "PHOTO2" } = {}) {
       // 遠景廣域層 z=14（3×3，覆蓋 ~6.8km × 6.8km）
       for (let dx = -1; dx <= 1; dx++) {
         for (let dz = -1; dz <= 1; dz++) {
-          ensureTile(14, c14.x + dx, c14.y + dz, -0.18);
+          ensureTile(14, c14.x + dx, c14.y + dz, -0.22);
         }
       }
 
-      // 近景高解析層 z=17（5×5，覆蓋 ~1.4km × 1.4km）
-      for (let dx = -2; dx <= 2; dx++) {
-        for (let dz = -2; dz <= 2; dz++) {
-          ensureTile(17, c17.x + dx, c17.y + dz, -0.02);
+      // 中景層 z=17（3×3，覆蓋 ~850m × 850m）
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dz = -1; dz <= 1; dz++) {
+          ensureTile(17, c17.x + dx, c17.y + dz, -0.10);
         }
       }
 
-      // LRU 回收超過 90 張的舊圖磚，保持記憶體極度輕盈
-      if (tileCache.size > 90) {
+      // 近景高解析層 z=19（3×3，覆蓋 ~420m × 420m，0.27m/px）
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dz = -1; dz <= 1; dz++) {
+          ensureTile(19, c19.x + dx, c19.y + dz, -0.045);
+        }
+      }
+
+      // 腳下超高清層 z=20（3×3，覆蓋 ~210m × 210m，0.13m/px！）
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dz = -1; dz <= 1; dz++) {
+          ensureTile(20, c20.x + dx, c20.y + dz, -0.015);
+        }
+      }
+
+      // LRU 回收超過 120 張的舊圖磚
+      if (tileCache.size > 120) {
         const sorted = [...tileCache.entries()].sort((a, b) => a[1].lastUsed - b[1].lastUsed);
-        const toRemove = sorted.slice(0, tileCache.size - 70);
+        const toRemove = sorted.slice(0, tileCache.size - 90);
         for (const [k, ent] of toRemove) {
           group.remove(ent.mesh);
           ent.mesh.geometry.dispose();

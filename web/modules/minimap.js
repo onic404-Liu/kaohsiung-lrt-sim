@@ -1,8 +1,10 @@
-// 右上角「高雄輕軌環狀線即時小地圖（Minimap）」
-// 繪製真實 22.95 km OpenStreetMap 閉合環狀線、高雄港/愛河水體、38 站節點與即時列車位置箭頭
-// 支援點擊切換：全線環狀總覽（loop） / 列車局部放大（follow）
+// 右上角「高雄輕軌環狀線即時小地圖（Minimap）」— 內政部國土測繪中心 EMAP 臺灣通用電子地圖底圖版
+// - 底圖：即時串流 NLSC EMAP 臺灣通用電子地圖（全環線 z=13 / 局部跟隨 z=15，含真實道路與地標！）
+// - 疊加：22.95 km 閉合環狀軌道、38 站節點、下一站黃點標示、即時發光列車方向箭頭
+// - 互動：點擊小地圖切換「全環線」／「跟隨」模式
 
 import { ROUTE_DATA, STATIONS } from "./route_top10.js";
+import { xzToLatLon, latLonToTile, tileBoundsXZ, nlscTileUrl } from "./nlsc_tiles.js";
 
 export function createLoopMinimap(canvasEl, modeBadgeEl) {
   if (!canvasEl) return { update() {} };
@@ -11,7 +13,6 @@ export function createLoopMinimap(canvasEl, modeBadgeEl) {
   const pts = ROUTE_DATA.points;
   const ptCount = Math.floor(pts.length / 2);
 
-  // 計算整條環狀線世界座標外框
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
   for (let i = 0; i < ptCount; i++) {
     const x = pts[i * 2];
@@ -21,18 +22,24 @@ export function createLoopMinimap(canvasEl, modeBadgeEl) {
     if (z < minZ) minZ = z;
     if (z > maxZ) maxZ = z;
   }
-  const spanX = maxX - minX;
-  const spanZ = maxZ - minZ;
   const cxAll = (minX + maxX) * 0.5;
   const czAll = (minZ + maxZ) * 0.5;
-  const maxSpan = Math.max(spanX, spanZ) * 1.16;
+  const maxSpan = Math.max(maxX - minX, maxZ - minZ) * 1.16;
 
-  // 非同步載入愛河與高雄港水體輪廓，讓小地圖更有高雄地理辨識度！
-  let waterPolys = [];
-  fetch("./data/osm_water.json")
-    .then((r) => r.json())
-    .then((d) => { waterPolys = d.polys || []; })
-    .catch(() => {});
+  // NLSC EMAP 圖磚快取（Browser Image 物件）
+  const imgCache = new Map();
+  function getTileImage(z, tx, ty) {
+    const key = `${z}_${tx}_${ty}`;
+    let rec = imgCache.get(key);
+    if (rec) return rec.ready ? rec.img : null;
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    rec = { img, ready: false };
+    imgCache.set(key, rec);
+    img.onload = () => { rec.ready = true; };
+    img.src = nlscTileUrl("EMAP", z, tx, ty);
+    return null;
+  }
 
   let mode = "loop"; // "loop" | "follow"
   canvasEl.addEventListener("click", () => {
@@ -40,7 +47,6 @@ export function createLoopMinimap(canvasEl, modeBadgeEl) {
     if (modeBadgeEl) modeBadgeEl.textContent = mode === "loop" ? "全環線" : "跟隨";
   });
 
-  // 確保 Retina 高清繪製
   function syncSize() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const rect = canvasEl.getBoundingClientRect();
@@ -56,12 +62,12 @@ export function createLoopMinimap(canvasEl, modeBadgeEl) {
   let lastDraw = 0;
   return {
     update(pose, nextStation, routeDir = 1, nowMs = performance.now()) {
-      // 15 Hz 繪製即可，極度省效能！
       if (nowMs - lastDraw < 66) return;
       lastDraw = nowMs;
 
       const { w, h, dpr } = syncSize();
-      ctx.clearRect(0, 0, w, h);
+      ctx.fillStyle = "#0b141a";
+      ctx.fillRect(0, 0, w, h);
 
       const centerX = mode === "loop" ? cxAll : pose.pos.x;
       const centerZ = mode === "loop" ? czAll : pose.pos.z;
@@ -69,27 +75,33 @@ export function createLoopMinimap(canvasEl, modeBadgeEl) {
       const scale = Math.min(w, h) / viewSpan;
       const hw = w * 0.5;
       const hh = h * 0.5;
-
       const toPx = (x, z) => [hw + (x - centerX) * scale, hh + (z - centerZ) * scale];
 
-      // 1. 繪製高雄港與愛河水體
-      if (waterPolys.length) {
-        ctx.fillStyle = "rgba(42, 138, 186, 0.34)";
-        for (const poly of waterPolys) {
-          if (poly.length < 6) continue;
-          ctx.beginPath();
-          const [sx, sy] = toPx(poly[0], poly[1]);
-          ctx.moveTo(sx, sy);
-          for (let i = 2; i < poly.length; i += 2) {
-            const [px, py] = toPx(poly[i], poly[i + 1]);
-            ctx.lineTo(px, py);
-          }
-          ctx.closePath();
-          ctx.fill();
+      // 1. 繪製 NLSC 臺灣通用電子地圖（EMAP）底圖圖磚！
+      const tileZ = mode === "loop" ? 13 : 15;
+      const halfWorldX = (w * 0.5) / scale;
+      const halfWorldZ = (h * 0.5) / scale;
+      const nwGeo = xzToLatLon(centerX - halfWorldX, centerZ - halfWorldZ);
+      const seGeo = xzToLatLon(centerX + halfWorldX, centerZ + halfWorldZ);
+      const tMin = latLonToTile(nwGeo.lat, nwGeo.lon, tileZ);
+      const tMax = latLonToTile(seGeo.lat, seGeo.lon, tileZ);
+
+      for (let tx = tMin.x; tx <= tMax.x; tx++) {
+        for (let ty = tMin.y; ty <= tMax.y; ty++) {
+          const img = getTileImage(tileZ, tx, ty);
+          if (!img) continue;
+          const b = tileBoundsXZ(tx, ty, tileZ);
+          const [px0, py0] = toPx(b.xW, b.zN);
+          const [px1, py1] = toPx(b.xE, b.zS);
+          ctx.drawImage(img, px0, py0, px1 - px0 + 0.5, py1 - py0 + 0.5);
         }
       }
 
-      // 2. 繪製 22.95 km 閉合環狀軌道（外框深綠＋內線亮綠）
+      // 輕微深色濾鏡增加對比，讓亮綠環狀軌道與列車箭頭極度醒目！
+      ctx.fillStyle = "rgba(8, 16, 22, 0.24)";
+      ctx.fillRect(0, 0, w, h);
+
+      // 2. 繪製 22.95 km 閉合環狀軌道（深綠描邊＋亮綠內線）
       ctx.lineJoin = "round";
       ctx.lineCap = "round";
       ctx.beginPath();
@@ -100,25 +112,32 @@ export function createLoopMinimap(canvasEl, modeBadgeEl) {
         else ctx.lineTo(px, py);
       }
       ctx.closePath();
-      ctx.strokeStyle = "rgba(34, 160, 85, 0.35)";
-      ctx.lineWidth = 4.2 * dpr;
+      ctx.strokeStyle = "rgba(10, 48, 26, 0.85)";
+      ctx.lineWidth = 4.4 * dpr;
       ctx.stroke();
-      ctx.strokeStyle = "#34d375";
-      ctx.lineWidth = 1.9 * dpr;
+      ctx.strokeStyle = "#2ee673";
+      ctx.lineWidth = 2.1 * dpr;
       ctx.stroke();
 
-      // 3. 繪製全線 38 個車站節點（下一站以亮橘黃標示！）
+      // 3. 繪製全線 38 個車站節點（下一站亮黃標示）
       for (const st of STATIONS) {
         const [sx, sy] = toPx(st.x, st.z);
         if (sx < -10 || sx > w + 10 || sy < -10 || sy > h + 10) continue;
         const isNext = nextStation && nextStation.id === st.id;
         ctx.beginPath();
-        ctx.arc(sx, sy, (isNext ? 3.8 : (mode === "follow" ? 2.6 : 1.7)) * dpr, 0, Math.PI * 2);
-        ctx.fillStyle = isNext ? "#fbbf24" : "#e2f5ea";
+        ctx.arc(sx, sy, (isNext ? 4.0 : (mode === "follow" ? 2.8 : 1.8)) * dpr, 0, Math.PI * 2);
+        ctx.fillStyle = isNext ? "#fbbf24" : "#ffffff";
         ctx.fill();
+        ctx.strokeStyle = "#0f3d22";
+        ctx.lineWidth = 1.0 * dpr;
+        ctx.stroke();
+
         if (mode === "follow" || isNext) {
-          ctx.font = `700 ${(isNext ? 9.5 : 8) * dpr}px 'Noto Sans TC', sans-serif`;
-          ctx.fillStyle = isNext ? "#fde68a" : "rgba(235, 245, 240, 0.85)";
+          ctx.font = `800 ${(isNext ? 9.5 : 8) * dpr}px 'Noto Sans TC', sans-serif`;
+          ctx.lineWidth = 2.6 * dpr;
+          ctx.strokeStyle = "rgba(10, 18, 24, 0.92)";
+          ctx.strokeText(st.id, sx + 5 * dpr, sy + 3 * dpr);
+          ctx.fillStyle = isNext ? "#fde047" : "#f0fdf4";
           ctx.fillText(st.id, sx + 5 * dpr, sy + 3 * dpr);
         }
       }
@@ -131,30 +150,31 @@ export function createLoopMinimap(canvasEl, modeBadgeEl) {
 
       ctx.save();
       ctx.translate(tx, ty);
-      // 外圈光暈
       ctx.beginPath();
-      ctx.arc(0, 0, 8.5 * dpr, 0, Math.PI * 2);
-      ctx.fillStyle = "rgba(52, 211, 117, 0.28)";
+      ctx.arc(0, 0, 9.0 * dpr, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(34, 197, 94, 0.42)";
       ctx.fill();
 
-      // 方向箭頭
       ctx.rotate(heading);
       ctx.beginPath();
-      ctx.moveTo(6.5 * dpr, 0);
-      ctx.lineTo(-4.5 * dpr, -4.2 * dpr);
-      ctx.lineTo(-2.5 * dpr, 0);
-      ctx.lineTo(-4.5 * dpr, 4.2 * dpr);
+      ctx.moveTo(7.0 * dpr, 0);
+      ctx.lineTo(-4.8 * dpr, -4.4 * dpr);
+      ctx.lineTo(-2.6 * dpr, 0);
+      ctx.lineTo(-4.8 * dpr, 4.4 * dpr);
       ctx.closePath();
       ctx.fillStyle = "#ffffff";
       ctx.fill();
-      ctx.strokeStyle = "#15803d";
-      ctx.lineWidth = 1.3 * dpr;
+      ctx.strokeStyle = "#14532d";
+      ctx.lineWidth = 1.5 * dpr;
       ctx.stroke();
       ctx.restore();
 
       // 5. 左上角指北小標「N」
       ctx.font = `800 ${8.5 * dpr}px sans-serif`;
-      ctx.fillStyle = "rgba(210, 225, 220, 0.7)";
+      ctx.lineWidth = 2.5 * dpr;
+      ctx.strokeStyle = "rgba(10, 18, 24, 0.85)";
+      ctx.strokeText("N", 6 * dpr, 13 * dpr);
+      ctx.fillStyle = "#f8fafc";
       ctx.fillText("N", 6 * dpr, 13 * dpr);
     },
   };

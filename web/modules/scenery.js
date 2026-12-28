@@ -13,6 +13,7 @@ import {
   makeWaterBumpTexture,
 } from "./textures.js";
 import { loadFoliageKit, buildInstancedFromPrototype } from "./asset_loader.js";
+import { createNlscGroundSystem } from "./nlsc_tiles.js";
 
 const CHUNK_SIZE = 1000.0;
 const NUM_CHUNKS = Math.ceil(TOTAL_LENGTH / CHUNK_SIZE);
@@ -157,23 +158,25 @@ export function buildModularWorld(scene) {
   const worldRoot = new THREE.Group();
   scene.add(worldRoot);
 
-  // 1. 覆蓋整個高雄市區的基礎地面（16km × 16km，永不露底！）
+  // 1. 覆蓋整個高雄市區的基礎地面（遠方備底）＋ 內政部國土測繪中心 NLSC PHOTO2 高解析空照衛星圖地表！
   const baseGround = new THREE.Mesh(
     new THREE.PlaneGeometry(16000, 16000),
-    new THREE.MeshLambertMaterial({ color: 0xc2c7bd })
+    new THREE.MeshLambertMaterial({ color: 0xaab2aa })
   );
   baseGround.rotation.x = -Math.PI / 2;
-  baseGround.position.y = -0.26;
+  baseGround.position.y = -0.30;
   baseGround.receiveShadow = true;
   worldRoot.add(baseGround);
+
+  const nlscGround = createNlscGroundSystem(worldRoot, { layer: "PHOTO2" });
 
   // 共用材質庫
   const grassTex = makeGrassTrackTexture();
   grassTex.repeat.set(1, 1);
   const matGrass = new THREE.MeshLambertMaterial({ map: grassTex });
   const matRail = new THREE.MeshStandardMaterial({ color: 0x586670, roughness: 0.35, metalness: 0.72 });
-  const matRoad = new THREE.MeshLambertMaterial({ color: 0x4f565e });
-  const matPark = new THREE.MeshLambertMaterial({ color: 0x679455 });
+  const matRoad = new THREE.MeshLambertMaterial({ color: 0x4f565e, transparent: true, opacity: 0.22, depthWrite: false });
+  const matPark = new THREE.MeshLambertMaterial({ color: 0x679455, transparent: true, opacity: 0.18, depthWrite: false });
   const matViaduct = new THREE.MeshLambertMaterial({ color: 0xbac2c7 });
   const matPillar = new THREE.MeshLambertMaterial({ color: 0x9fa8ae });
 
@@ -402,6 +405,8 @@ export function buildModularWorld(scene) {
     root: worldRoot,
     update(_dt, playerS = 0) {
       const s = wrapS(playerS);
+      const curPose = getPoseAtS(s);
+      nlscGround.update(curPose.pos.x, curPose.pos.z);
       const curChunk = Math.floor(s / CHUNK_SIZE) % NUM_CHUNKS;
 
       // 若行道樹原型剛載入完，補進已載入的周邊分塊

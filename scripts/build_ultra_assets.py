@@ -96,6 +96,32 @@ def make_empty(name, loc=(0, 0, 0)):
     return e
 
 
+def join_children_as_mesh(empty_parent, target_name=None):
+    """將父 Empty 底下所有子 Mesh 合併為單一多材質 Mesh（原點位於父 Empty 位置），讓 Three.js 單次 Draw Call 或 InstancedMesh 繪製！"""
+    children = [obj for obj in list(empty_parent.children) if obj.type == "MESH"]
+    if not children:
+        return empty_parent
+    origin = empty_parent.location.copy()
+    name = target_name or empty_parent.name
+
+    bpy.ops.object.select_all(action="DESELECT")
+    for ch in children:
+        ch.parent = None
+        ch.location = ch.location + origin
+        ch.select_set(True)
+    bpy.context.view_layer.objects.active = children[0]
+    bpy.ops.object.join()
+    joined = bpy.context.active_object
+    # 先刪除舊 Empty 節點，避免 Blender 因同名而把合併後的 Mesh 自動改名成 .001！
+    bpy.data.objects.remove(empty_parent, do_unlink=True)
+
+    joined.name = name
+    # 將 Mesh 原點精準對齊原 Empty 位置（底部 y=0）
+    bpy.context.scene.cursor.location = origin
+    bpy.ops.object.origin_set(type="ORIGIN_CURSOR")
+    return joined
+
+
 def export_glb(filename):
     path = os.path.join(OUT_DIR, filename)
     bpy.ops.export_scene.gltf(
@@ -187,6 +213,10 @@ def build_vehicles():
     add_box("RiderTorso", (0.40, 0.26, 0.56), (0, -0.10, 1.12), mat_rider, sc, bevel=0.06)
     add_ico("RiderHelmet", 0.165, (0, -0.04, 1.56), mat_helmet, sc, subdiv=2)
 
+    join_children_as_mesh(taxi, "Veh_Taxi")
+    join_children_as_mesh(sedan, "Veh_Sedan")
+    join_children_as_mesh(truck, "Veh_Truck")
+    join_children_as_mesh(sc, "Veh_Scooter")
     export_glb("kaohsiung_vehicles.glb")
 
 
@@ -258,6 +288,9 @@ def build_foliage():
     for sx, sy, sz, r, m in spots:
         add_ico("ShrubClump", r, (sx, sy, sz), m, shrub, subdiv=1, scale=(0.95, 1.25, 0.78))
 
+    join_children_as_mesh(tree, "Tree_Subtropical")
+    join_children_as_mesh(palm, "Tree_RoyalPalm")
+    join_children_as_mesh(shrub, "Shrub_Planter")
     export_glb("kaohsiung_foliage.glb")
 
 
@@ -330,6 +363,10 @@ def build_buildings():
             add_box("WareWin", (0.16, 1.9, 2.6), (sx, wy, 3.0), mat_glass_dark, b4)
             add_box("WarePilaster", (0.36, 0.62, 6.4), (sx, wy + 2.0, 3.2), mat_brick, b4)
 
+    join_children_as_mesh(b1, "Bld_ArcadeMid")
+    join_children_as_mesh(b2, "Bld_BalconyRes")
+    join_children_as_mesh(b3, "Bld_GlassTower")
+    join_children_as_mesh(b4, "Bld_BrickWarehouse")
     export_glb("kaohsiung_buildings.glb")
 
 
@@ -362,9 +399,12 @@ def build_passengers():
             add_box("ToteBag", (0.12, 0.26, 0.28), (0.04, -0.28, 0.76 * height_scale), mat_bag, p, bevel=0.03)
         return p
 
-    make_person("Pax_Casual", (0, 0, 0), None, 1.00)
-    make_person("Pax_Commuter", (1.8, 0, 0), "tote", 1.04)
-    make_person("Pax_Student", (3.6, 0, 0), "backpack", 0.94)
+    p1 = make_person("Pax_Casual", (0, 0, 0), None, 1.00)
+    p2 = make_person("Pax_Commuter", (1.8, 0, 0), "tote", 1.04)
+    p3 = make_person("Pax_Student", (3.6, 0, 0), "backpack", 0.94)
+    join_children_as_mesh(p1, "Pax_Casual")
+    join_children_as_mesh(p2, "Pax_Commuter")
+    join_children_as_mesh(p3, "Pax_Student")
 
     export_glb("kaohsiung_passengers.glb")
 

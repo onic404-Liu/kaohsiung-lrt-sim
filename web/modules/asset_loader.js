@@ -1,4 +1,4 @@
-// 共用 Blender v8 高精細 PBR 資產載入器（平行載入＋快取＋車漆 Clearcoat / 玻璃反射強化）
+// 共用 Blender v9 高精細 PBR 資產載入器（支援合併多材質 Mesh 與 InstancedMesh 批量繪製！）
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 
@@ -22,36 +22,42 @@ function loadGlb(url) {
   return cache.get(url);
 }
 
+function upgradeOneMaterial(mat, opts) {
+  if (!mat) return mat;
+  const mName = mat.name || "";
+  if (mName.includes("Glass")) {
+    mat.envMapIntensity = 1.5;
+    mat.roughness = Math.min(mat.roughness ?? 0.12, 0.14);
+    return mat;
+  }
+  if (mName.includes("Paint") || mName.includes("TaxiYellow") || mName.includes("TruckBlue")) {
+    if (!mat.isMeshPhysicalMaterial) {
+      return new THREE.MeshPhysicalMaterial({
+        color: mat.color,
+        roughness: 0.2,
+        metalness: 0.28,
+        clearcoat: 0.9,
+        clearcoatRoughness: 0.14,
+        envMapIntensity: 1.3,
+        name: mat.name,
+      });
+    }
+    mat.envMapIntensity = 1.3;
+    return mat;
+  }
+  mat.envMapIntensity = opts.envIntensity ?? 0.75;
+  return mat;
+}
+
 function enhanceMaterials(root, opts = {}) {
   root.traverse((obj) => {
     if (!obj.isMesh) return;
     obj.castShadow = opts.castShadow !== false;
     obj.receiveShadow = opts.receiveShadow !== false;
-    const mat = obj.material;
-    if (!mat) return;
-    const mName = mat.name || "";
-
-    if (mName.includes("Glass")) {
-      mat.envMapIntensity = 1.6;
-      mat.roughness = Math.min(mat.roughness ?? 0.12, 0.14);
-    } else if (mName.includes("Paint") || mName.includes("TaxiYellow") || mName.includes("TruckBlue")) {
-      // 車漆清漆光澤反光
-      if (!mat.isMeshPhysicalMaterial) {
-        const phys = new THREE.MeshPhysicalMaterial({
-          color: mat.color,
-          roughness: 0.2,
-          metalness: 0.28,
-          clearcoat: 0.9,
-          clearcoatRoughness: 0.14,
-          envMapIntensity: 1.35,
-          name: mat.name,
-        });
-        obj.material = phys;
-      } else {
-        mat.envMapIntensity = 1.35;
-      }
+    if (Array.isArray(obj.material)) {
+      obj.material = obj.material.map((m) => upgradeOneMaterial(m, opts));
     } else {
-      mat.envMapIntensity = opts.envIntensity ?? 0.8;
+      obj.material = upgradeOneMaterial(obj.material, opts);
     }
   });
 }
@@ -63,10 +69,42 @@ function extractNamed(scene, names) {
     if (node) {
       const cloned = node.clone(true);
       cloned.position.set(0, 0, 0);
+      cloned.updateMatrixWorld(true);
       out[n] = cloned;
     }
   }
   return out;
+}
+
+/**
+ * 將任意 Blender 原型（單一 Mesh 或 glTF 多 primitive Group）轉成高效能 InstancedMesh 群組！
+ * 若原 glTF 拆分成 3 個材質 primitive，1,000 個實例也只需要 3 次 Draw Call！
+ */
+export function buildInstancedFromPrototype(proto, matrices, { castShadow = true, receiveShadow = true } = {}) {
+  const group = new THREE.Group();
+  if (!proto || !matrices.length) return group;
+
+  proto.updateMatrixWorld(true);
+  const subMeshes = [];
+  proto.traverse((obj) => {
+    if (obj.isMesh) subMeshes.push(obj);
+  });
+
+  const tmpMat = new THREE.Matrix4();
+  for (const m of subMeshes) {
+    const inst = new THREE.InstancedMesh(m.geometry, m.material, matrices.length);
+    inst.castShadow = castShadow;
+    inst.receiveShadow = receiveShadow;
+    const localMat = m.matrixWorld;
+    for (let i = 0; i < matrices.length; i++) {
+      tmpMat.multiplyMatrices(matrices[i], localMat);
+      inst.setMatrixAt(i, tmpMat);
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    inst.computeBoundingSphere();
+    group.add(inst);
+  }
+  return group;
 }
 
 export async function loadVehiclesKit() {
@@ -105,7 +143,17 @@ export function cloneWithTint(template, matNameSubstring, colorHex) {
   const copy = template.clone(true);
   if (colorHex !== undefined) {
     copy.traverse((obj) => {
-      if (obj.isMesh && obj.material && (obj.material.name || "").includes(matNameSubstring)) {
+      if (!obj.isMesh || !obj.material) return;
+      if (Array.isArray(obj.material)) {
+        obj.material = obj.material.map((m) => {
+          if ((m.name || "").includes(matNameSubstring)) {
+            const c = m.clone();
+            c.color.setHex(colorHex);
+            return c;
+          }
+          return m;
+        });
+      } else if ((obj.material.name || "").includes(matNameSubstring)) {
         obj.material = obj.material.clone();
         obj.material.color.setHex(colorHex);
       }

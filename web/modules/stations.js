@@ -379,22 +379,29 @@ export function buildAllHeroStations(scene) {
     stationGroups,
     update(dt, playerS = 0, boardingStationIdx = -1) {
       timeAcc += dt;
-      for (const fn of animated.updaters) fn(dt);
+      // 距離分塊剔除：只顯示玩家附近站台（C5 夢時代摩天輪放寬至 760m 保留遠景天際線）
+      for (let i = 0; i < stationGroups.length; i++) {
+        const maxDist = i === 1 ? 760 : 460;
+        stationGroups[i].visible = Math.abs(STATIONS[i].s - playerS) < maxDist;
+      }
+      // 摩天輪等動畫僅在靠近 C5 時更新
+      if (Math.abs(STATIONS[1].s - playerS) < 760) {
+        for (const fn of animated.updaters) fn(dt);
+      }
       for (const p of platformPassengers) {
+        const dS = Math.abs(p.stS - playerS);
+        if (dS > 180) continue; // 遠端月台乘客休眠，省 CPU！
         const isBoarding = p.stationIdx === boardingStationIdx;
         if (isBoarding) {
-          // 按下開門後：候車乘客朝車門（x 趨近 -1.45）前進並縮小上車
           p.obj.position.x += (-1.35 - p.obj.position.x) * Math.min(1, dt * 2.8);
           const dist = Math.abs(-1.35 - p.obj.position.x);
           const s = Math.max(0.01, Math.min(1, dist / 0.9));
           p.obj.scale.set(s, s, s);
         } else {
-          // 平時自然微晃等待，進站靠近時轉向來車方向
           p.obj.position.x += (p.baseX - p.obj.position.x) * Math.min(1, dt * 2.5);
           p.obj.scale.set(1, 1, 1);
           const bob = Math.sin(timeAcc * 2.0 + p.phase) * 0.018;
           p.obj.position.y = 0.42 + bob;
-          const dS = Math.abs(p.stS - playerS);
           const targetYaw = dS < 65 ? Math.PI * 0.25 : Math.PI * 0.5;
           p.obj.rotation.y += (targetYaw - p.obj.rotation.y) * Math.min(1, dt * 3.0);
         }

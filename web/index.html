@@ -109,6 +109,9 @@
       <!-- 浮動扣分／加分提示（如 -10 超速、+10 鳴鈴） -->
       <div id="score-delta-pop" class="score-delta-pop" role="status" aria-live="polite" hidden></div>
 
+      <!-- 可選即時效能監視（FPS / Draw Calls，於設定開關） -->
+      <div id="perf-pill" class="glass-pill perf-pill" aria-live="off" hidden>60 FPS · 0 calls</div>
+
       <!-- 僅於急煞／超速／過彎過快或點擊時展開的迷你車廂晃動卡 -->
       <aside id="comfort-drawer" class="glass-card comfort-drawer" aria-label="車廂乘客晃動狀態" hidden>
         <div class="comfort-head">
@@ -295,6 +298,11 @@
         <div class="setting-row">
           <span>音效（馬達 / 警鈴 / 警示）</span>
           <button id="btn-audio" type="button" class="toggle-opt is-on" aria-pressed="true">🔊 音效：開</button>
+        </div>
+
+        <div class="setting-row">
+          <span>顯示效能資訊（FPS / Draw Calls）</span>
+          <button id="btn-perf-hud" type="button" class="toggle-opt" aria-pressed="false">關</button>
         </div>
 
         <div class="settings-actions">

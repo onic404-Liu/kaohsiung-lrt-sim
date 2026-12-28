@@ -324,6 +324,13 @@ html, body {
   animation: delta-pop 0.2s ease-out;
 }
 .score-delta-pop.is-plus { background: rgba(31, 160, 86, 0.92); }
+.perf-pill {
+  padding: 0.16rem 0.58rem;
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: #a7f3c8;
+  font-variant-numeric: tabular-nums;
+}
 @keyframes delta-pop {
   from { transform: translateY(-4px) scale(0.9); opacity: 0; }
   to { transform: translateY(0) scale(1); opacity: 1; }

@@ -173,7 +173,7 @@ export function createCityTraffic(scene, signals = []) {
     },
 
     update(dt, playerS, routeDir = 1) {
-      // 1. 對向輕軌列車
+      // 1. 對向輕軌列車（零 clone 暫存計算）
       const oncomingOffsetR = routeDir === 1 ? -5.35 : 0;
       oncomingTrams.forEach((tram, idx) => {
         const active = tram.ready && idx < maxActiveTrams;
@@ -190,11 +190,15 @@ export function createCityTraffic(scene, signals = []) {
           }
         }
         const pose = getPoseAtS(tram.s);
-        tram.mesh.position.copy(pose.pos).addScaledVector(pose.right, oncomingOffsetR);
+        tram.mesh.position.set(
+          pose.pos.x + pose.right.x * oncomingOffsetR,
+          pose.pos.y,
+          pose.pos.z + pose.right.z * oncomingOffsetR
+        );
         tram.mesh.rotation.y = routeDir === 1 ? pose.yaw + Math.PI : pose.yaw;
       });
 
-      // 2. 主線兩側伴行車流
+      // 2. 主線兩側伴行車流（縮短至 320m 剔除、零 clone）
       mainVehicles.forEach((v, idx) => {
         if (idx >= maxActiveCars) {
           v.mesh.visible = false;
@@ -203,42 +207,47 @@ export function createCityTraffic(scene, signals = []) {
         v.s += v.dir * v.speedMs * dt;
         if (v.s < 25) v.s = TOTAL_LENGTH - 40;
         if (v.s > TOTAL_LENGTH - 25) v.s = 40;
-        const visible = hasRoadAt(v.s, Math.sign(v.offsetR)) && Math.abs(v.s - playerS) < 420;
+        const visible = hasRoadAt(v.s, Math.sign(v.offsetR)) && Math.abs(v.s - playerS) < 320;
         v.mesh.visible = visible;
         if (!visible) return;
         const pose = getPoseAtS(v.s);
-        v.mesh.position.copy(pose.pos).addScaledVector(pose.right, v.offsetR);
+        v.mesh.position.set(
+          pose.pos.x + pose.right.x * v.offsetR,
+          pose.pos.y,
+          pose.pos.z + pose.right.z * v.offsetR
+        );
         v.mesh.rotation.y = v.dir > 0 ? pose.yaw : pose.yaw + Math.PI;
       });
 
-      // 3. 平交路口橫向號誌連動車流
+      // 3. 平交路口橫向號誌連動車流（縮短至 220m 剔除、零 clone）
       crossVehicles.forEach((cv) => {
-        const near = Math.abs(cv.crossS - playerS) < 280;
+        const near = Math.abs(cv.crossS - playerS) < 220;
         cv.mesh.visible = near;
         if (!near) return;
 
-        // 輕軌橫線停（stop_bar / confirm_flash）→ 橫向馬路綠燈通行！
         const lrtRed = cv.sig.state === "stop_bar" || cv.sig.state === "confirm_flash";
         let desire = cv.targetSpeedMs;
 
         if (!lrtRed) {
-          // 輕軌準備／通行：未進入停止線前的車輛平順煞停排隊，已在軌道上者加速淨空
           const distToStop = (cv.stopR - cv.offsetR) * cv.dir;
           if (distToStop >= -0.5 && distToStop < 16.0) {
             desire = Math.max(0, (distToStop / 10.0) * cv.targetSpeedMs - 0.8);
             if (distToStop < 1.2) desire = 0;
           } else if (distToStop < -0.5 && cv.offsetR > -11.5 && cv.offsetR < 6.5) {
-            desire = cv.targetSpeedMs * 1.25; // 快速淨空軌道區
+            desire = cv.targetSpeedMs * 1.25;
           }
         }
 
         cv.speedMs += (desire - cv.speedMs) * Math.min(1, dt * 4.5);
         cv.offsetR += cv.dir * cv.speedMs * dt;
-        // 循環範圍 [-42, +38]
         if (cv.dir > 0 && cv.offsetR > 38) cv.offsetR = -42;
         if (cv.dir < 0 && cv.offsetR < -42) cv.offsetR = 38;
 
-        cv.mesh.position.copy(cv.basePos).addScaledVector(cv.right, cv.offsetR);
+        cv.mesh.position.set(
+          cv.basePos.x + cv.right.x * cv.offsetR,
+          cv.basePos.y,
+          cv.basePos.z + cv.right.z * cv.offsetR
+        );
         cv.mesh.rotation.y = cv.yaw;
       });
     },

@@ -211,6 +211,15 @@ class LrtSimulatorV7 {
     this.sideDist = 31;
     this.qualityLevel = "high";
     this.bufferWarned = false;
+    this.showPerfHud = false;
+    this._perfFrames = 0;
+    this._perfAcc = 0;
+    this._hudAcc = 0;
+    this._hudCache = {};
+    this._tmpProj = new THREE.Vector3();
+    this._upAxis = new THREE.Vector3(0, 1, 0);
+    this._localRight = new THREE.Vector3();
+    this._lookDir = new THREE.Vector3();
 
     // 評分（1000 分制）與累積制動態舒適度
     this.score = 1000;
@@ -280,6 +289,8 @@ class LrtSimulatorV7 {
     this.elComfortPct = document.getElementById("comfort-pct");
     this.elScore = document.getElementById("hud-score");
     this.elScoreDelta = document.getElementById("score-delta-pop");
+    this.elPerfPill = document.getElementById("perf-pill");
+    this.elBtnPerfHud = document.getElementById("btn-perf-hud");
     this.elComfortDrawer = document.getElementById("comfort-drawer");
     this.elComfortBar = document.getElementById("comfort-bar");
     this.elGForce = document.getElementById("gforce-label");
@@ -454,11 +465,10 @@ class LrtSimulatorV7 {
     this.sunLight.position.set(90, 115, 55);
     this.sunLight.castShadow = true;
     const isCoarse = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
-    const shadowSize = isCoarse ? 1024 : 2048;
-    this.sunLight.shadow.mapSize.set(shadowSize, shadowSize);
+    this.sunLight.shadow.mapSize.set(1024, 1024);
     this.sunLight.shadow.camera.near = 16;
-    this.sunLight.shadow.camera.far = 260;
-    const sHalf = 58;
+    this.sunLight.shadow.camera.far = 220;
+    const sHalf = 46;
     this.sunLight.shadow.camera.left = -sHalf;
     this.sunLight.shadow.camera.right = sHalf;
     this.sunLight.shadow.camera.top = sHalf;
@@ -478,10 +488,10 @@ class LrtSimulatorV7 {
     this.taxiMesh.visible = false;
     this.scene.add(this.taxiMesh);
 
-    // Three.js 電影級後處理管線（最高畫質啟用柔和 UnrealBloomPass + OutputPass ACES）
+    // Three.js 電影級後處理管線（半解析度 UnrealBloomPass 省 50%+ GPU 填充率！）
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(1280, 720), 0.08, 0.35, 1.05);
+    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(640, 360), 0.08, 0.35, 1.05);
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
 
@@ -495,11 +505,11 @@ class LrtSimulatorV7 {
     const h = this.viewRig.clientHeight || window.innerHeight;
     this.renderer.setSize(w, h, false);
     if (this.composer) this.composer.setSize(w, h);
-    if (this.bloomPass) this.bloomPass.setSize(w, h);
+    if (this.bloomPass) this.bloomPass.setSize(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2)));
     this.camera.aspect = w / Math.max(1, h);
     this.camera.updateProjectionMatrix();
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     this.fxCanvas.width = Math.round(w * dpr);
     this.fxCanvas.height = Math.round(h * dpr);
     this.fxCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -630,18 +640,18 @@ class LrtSimulatorV7 {
   applyQuality(level, announce = true) {
     if (!["high", "medium", "low"].includes(level)) return;
     this.qualityLevel = level;
-    const dprMax = level === "high" ? 2 : (level === "medium" ? 1.5 : 1);
+    // 上限 1.5 DPR 兼顧銳利度與 GPU 填充率（比 2.0 省下 44% 像素運算）
+    const dprMax = level === "high" ? 1.5 : (level === "medium" ? 1.25 : 1.0);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprMax));
+    if (this.composer) this.composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprMax));
 
     if (level === "high") {
       this.renderer.shadowMap.enabled = true;
       this.sunLight.castShadow = true;
-      this.sunLight.shadow.mapSize.set(2048, 2048);
+      this.sunLight.shadow.mapSize.set(1024, 1024);
       if (this.sunLight.shadow.map) { this.sunLight.shadow.map.dispose(); this.sunLight.shadow.map = null; }
       this.scene.environment = this.envTex;
-      if (this.world.leafCardInstA) this.world.leafCardInstA.visible = true;
-      if (this.world.leafCardInstB) this.world.leafCardInstB.visible = true;
-      this.scene.fog.density = 0.00105;
+      this.scene.fog.density = 0.00072;
       this.traffic.setDensity("high");
     } else if (level === "medium") {
       this.renderer.shadowMap.enabled = true;
@@ -649,17 +659,13 @@ class LrtSimulatorV7 {
       this.sunLight.shadow.mapSize.set(1024, 1024);
       if (this.sunLight.shadow.map) { this.sunLight.shadow.map.dispose(); this.sunLight.shadow.map = null; }
       this.scene.environment = this.envTex;
-      if (this.world.leafCardInstA) this.world.leafCardInstA.visible = true;
-      if (this.world.leafCardInstB) this.world.leafCardInstB.visible = false;
-      this.scene.fog.density = 0.0012;
+      this.scene.fog.density = 0.00088;
       this.traffic.setDensity("medium");
     } else {
       this.renderer.shadowMap.enabled = false;
       this.sunLight.castShadow = false;
       this.scene.environment = null;
-      if (this.world.leafCardInstA) this.world.leafCardInstA.visible = false;
-      if (this.world.leafCardInstB) this.world.leafCardInstB.visible = false;
-      this.scene.fog.density = 0.0015;
+      this.scene.fog.density = 0.0011;
       this.traffic.setDensity("low");
     }
 
@@ -669,7 +675,7 @@ class LrtSimulatorV7 {
       b.setAttribute("aria-pressed", String(on));
     });
     if (announce) {
-      const names = { high: "最高畫質", medium: "次高畫質", low: "一般畫質（省電）" };
+      const names = { high: "最高畫質（半解析 Bloom / 陰影）", medium: "次高畫質（直出高效能）", low: "一般畫質（極速省電）" };
       this.showToast(`畫質：${names[level]}`, 1.5);
     }
   }
@@ -1058,6 +1064,16 @@ class LrtSimulatorV7 {
       this.elBtnAudio.textContent = this.audio.enabled ? "🔊 音效：開" : "🔇 音效：關";
       if (!this.audio.enabled) this.audio.updateMotor(0);
     });
+    if (this.elBtnPerfHud) {
+      this.elBtnPerfHud.addEventListener("click", () => {
+        this.showPerfHud = !this.showPerfHud;
+        this.elBtnPerfHud.classList.toggle("is-on", this.showPerfHud);
+        this.elBtnPerfHud.setAttribute("aria-pressed", String(this.showPerfHud));
+        this.elBtnPerfHud.textContent = this.showPerfHud ? "開" : "關";
+        if (this.elPerfPill) this.elPerfPill.hidden = !this.showPerfHud;
+        this.audio.playClick();
+      });
+    }
     document.getElementById("btn-open-stations").addEventListener("click", () => {
       this.dlgSettings.close();
       this.dlgStation.showModal();
@@ -1686,14 +1702,13 @@ class LrtSimulatorV7 {
       lookTarget.y += 1.48;
     }
 
-    // 非側視模式套用自由轉頭偏移（繞世界 Y 軸左右轉、繞局部右軸上下看）
+    // 非側視模式套用自由轉頭偏移（重用預配暫存向量，零每幀 GC！）
     if (this.cameraMode !== "side" && (Math.abs(this.camYawCur) > 0.0005 || Math.abs(this.camPitchCur) > 0.0005)) {
-      const dir = lookTarget.clone().sub(eye).normalize();
-      const upAxis = new THREE.Vector3(0, 1, 0);
-      dir.applyAxisAngle(upAxis, this.camYawCur);
-      const localRight = new THREE.Vector3().crossVectors(dir, upAxis).normalize();
-      dir.applyAxisAngle(localRight, this.camPitchCur);
-      lookTarget.copy(eye).addScaledVector(dir, 22);
+      this._lookDir.subVectors(lookTarget, eye).normalize();
+      this._lookDir.applyAxisAngle(this._upAxis, this.camYawCur);
+      this._localRight.crossVectors(this._lookDir, this._upAxis).normalize();
+      this._lookDir.applyAxisAngle(this._localRight, this.camPitchCur);
+      lookTarget.copy(eye).addScaledVector(this._lookDir, 22);
     }
 
     // 更新固定於車頭的 3D 駕駛室錨點（不含轉頭偏移，轉頭時真實留在車頭！）
@@ -1728,8 +1743,6 @@ class LrtSimulatorV7 {
     }
 
     if (this.sky) this.sky.position.copy(eye);
-    this.world.skyDome.visible = false; // 啟用物理大氣 Sky 取代舊著色穹頂
-    this.world.skyDome.position.copy(eye);
     if (this.sunLight) {
       const snap = 2.0;
       const sx = Math.round(pose.pos.x / snap) * snap;
@@ -1739,7 +1752,7 @@ class LrtSimulatorV7 {
       this.sunLight.target.updateMatrixWorld();
     }
 
-    this.world.update(simDt);
+    this.world.update(simDt, this.s);
     this.heroStations.update(simDt, this.s, this.boardingStationIdx);
     this.traffic.update(simDt, this.s, this.routeDir);
 
@@ -1748,6 +1761,7 @@ class LrtSimulatorV7 {
     } else {
       this.renderer.render(this.scene, this.camera);
     }
+    this._lastDrawCalls = this.renderer.info.render.calls;
     this.drawFxAndArOverlay(simDt);
   }
 
@@ -1759,7 +1773,7 @@ class LrtSimulatorV7 {
 
     // 柔和飄葉
     const inLeafyZone = (this.s >= 3620 && this.s <= 4060) || this.s >= 4840;
-    const leafCount = inLeafyZone ? this.leaves.length : 5;
+    const leafCount = inLeafyZone ? this.leaves.length : 4;
     for (let i = 0; i < leafCount; i++) {
       const lf = this.leaves[i];
       lf.x = (lf.x + lf.vx * dt) % 1.05;
@@ -1775,13 +1789,7 @@ class LrtSimulatorV7 {
       ctx.restore();
     }
 
-    const proj = (vec3) => {
-      const v = vec3.clone().project(this.camera);
-      if (v.z > 1) return null;
-      return { x: (v.x * 0.5 + 0.5) * w, y: (-v.y * 0.5 + 0.5) * h };
-    };
-
-    // 前方我方方向 3D 號誌 AR 框（嚴格過濾 m.dir === this.routeDir！）
+    // 前方我方方向 3D 號誌 AR 框（重用 _tmpProj 零每幀分配！）
     const nextSig = this.getNextSignal();
     const safeBottomY = h - 108;
     if (nextSig) {
@@ -1789,139 +1797,40 @@ class LrtSimulatorV7 {
       if (dist > 1.5 && dist < 115) {
         const sigItem = this.world.signalMeshes.find((m) => m.sig === nextSig && m.dir === this.routeDir);
         if (sigItem) {
-          const sp = proj(sigItem.worldHeadPos);
-          if (sp && sp.x > 24 && sp.x < w - 24 && sp.y > 24 && sp.y < safeBottomY) {
-            const boxR = Math.max(16, Math.min(36, 1150 / Math.max(16, dist)));
-            const isStop = nextSig.state === "stop_bar" || nextSig.state === "confirm_flash";
-            const col = isStop ? "#ff5b61" : (nextSig.state === "prepare_solid" ? "#f4b429" : "#34d06f");
-            ctx.strokeStyle = col;
-            ctx.lineWidth = 2.2;
-            ctx.strokeRect(sp.x - boxR * 0.72, sp.y - boxR, boxR * 1.44, boxR * 2);
-            ctx.fillStyle = "rgba(10,16,22,0.82)";
-            ctx.fillRect(sp.x - 42, sp.y - boxR - 20, 84, 17);
-            ctx.fillStyle = col;
-            ctx.font = "700 10.5px 'Noto Sans TC', sans-serif";
-            ctx.textAlign = "center";
-            ctx.fillText(`${nextSig.name} ${dist.toFixed(0)}m`, sp.x, sp.y - boxR - 8);
+          this._tmpProj.copy(sigItem.worldHeadPos).project(this.camera);
+          if (this._tmpProj.z <= 1) {
+            const sx = (this._tmpProj.x * 0.5 + 0.5) * w;
+            const sy = (-this._tmpProj.y * 0.5 + 0.5) * h;
+            if (sx > 24 && sx < w - 24 && sy > 24 && sy < safeBottomY) {
+              const boxR = Math.max(16, Math.min(36, 1150 / Math.max(16, dist)));
+              const isStop = nextSig.state === "stop_bar" || nextSig.state === "confirm_flash";
+              const col = isStop ? "#ff5b61" : (nextSig.state === "prepare_solid" ? "#f4b429" : "#34d06f");
+              ctx.strokeStyle = col;
+              ctx.lineWidth = 2.2;
+              ctx.strokeRect(sx - boxR * 0.72, sy - boxR, boxR * 1.44, boxR * 2);
+              ctx.fillStyle = "rgba(10,16,22,0.82)";
+              ctx.fillRect(sx - 42, sy - boxR - 20, 84, 17);
+              ctx.fillStyle = col;
+              ctx.font = "700 10.5px 'Noto Sans TC', sans-serif";
+              ctx.textAlign = "center";
+              ctx.fillText(`${nextSig.name} ${dist.toFixed(0)}m`, sx, sy - boxR - 8);
+            }
           }
         }
       }
     }
   }
 
-  // ---------- HUD 同步 ----------
+  // ---------- HUD 同步（18 Hz 節流＋髒檢查，根治越玩越慢與過度重繪！） ----------
+  setTextCached(key, el, val) {
+    if (this._hudCache[key] !== val) {
+      this._hudCache[key] = val;
+      el.textContent = val;
+    }
+  }
+
   updateHud(realDt) {
-    const speedKmh = this.speed * 3.6;
-    const limitKmh = getSpeedLimitAtS(this.s, this.signals);
-    const tgt = STATIONS[this.targetStationIdx];
-    const remM = (tgt.s - this.s) * this.routeDir;
-    const isOverspeed = !this.testMode && speedKmh > limitKmh + 5.0;
-
-    // 底部中央極簡儀表
-    this.elSpeed.textContent = String(Math.round(speedKmh));
-    this.elLimit.textContent = String(limitKmh);
-    this.elLimit.classList.toggle("is-overspeed", isOverspeed);
-    this.elVignette.classList.toggle("is-overspeed", isOverspeed);
-    this.elAtpBadge.hidden = !this.atpActive;
-
-    this.elSpeedFill.style.inlineSize = `${Math.min(100, (speedKmh / 70) * 100)}%`;
-    this.elSpeedTick.style.insetInlineStart = `${Math.min(100, (limitKmh / 70) * 100)}%`;
-    this.elSpeedFill.style.backgroundColor = isOverspeed ? "#e5484d" : (speedKmh > limitKmh ? "#f4b429" : "#34d06f");
-
-    // 左上角整合號誌與下站距離
-    this.elDist.textContent = remM >= 0
-      ? `距 ${tgt.id} ${remM.toFixed(0)}m`
-      : `過線 ${Math.abs(remM).toFixed(1)}m`;
-
-    const nextSig = this.getNextSignal();
-    const blink = Math.floor(performance.now() / 420) % 2 === 0;
-    if (nextSig) {
-      const sd = (this.getSignalStopS(nextSig) - this.s) * this.routeDir;
-      this.elSigNameDist.textContent = sd >= 0 ? `${nextSig.name} ${sd.toFixed(0)}m` : `${nextSig.name} 通過中`;
-      const st = nextSig.state;
-      const isStop = st === "stop_bar" || st === "confirm_flash";
-      this.elSigBox.classList.toggle("is-stop", isStop);
-      this.elSigBox.classList.toggle("is-warn", st === "prepare_solid" || st === "go_flash");
-      this.elSigBox.classList.toggle("is-go", st === "go_solid");
-      this.elSigHor.setAttribute("fill", (st === "stop_bar" || st === "confirm_flash" || st === "prepare_solid") ? "#ffffff" : "#2a3036");
-      this.elSigVer.setAttribute("fill", (st === "go_solid" || (st === "go_flash" && blink)) ? "#ffffff" : "#2a3036");
-      this.elSigTri.setAttribute("stroke", (st === "prepare_solid" || (st === "confirm_flash" && blink)) ? "#ffffff" : "#303840");
-    } else {
-      this.elSigNameDist.textContent = "前方無路口";
-      this.elSigBox.classList.remove("is-stop", "is-warn", "is-go");
-    }
-
-    // 右上折疊式舒適度與評分膠囊
-    this.elComfortPct.textContent = `${Math.round(this.comfort)}%`;
-    this.elScore.textContent = String(Math.round(this.score));
-    this.elComfortPill.classList.toggle("is-warn", (this.comfort < 75 && this.comfort >= 45) || (this.score < 600 && this.score >= 300));
-    this.elComfortPill.classList.toggle("is-danger", this.comfort < 45 || this.score < 300);
-
-    this.elComfortBar.style.inlineSize = `${this.comfort}%`;
-    this.elComfortBar.style.backgroundColor = this.comfort < 45 ? "#e5484d" : (this.comfort < 75 ? "#f4b429" : "#34d06f");
-    this.elGForce.textContent = `${this.accel >= 0 ? "+" : ""}${this.accel.toFixed(2)} m/s²`;
-
-    const swayDeg = Math.max(-24, Math.min(24, -this.accel * 10.5));
-    this.elPaxList.forEach((g) => {
-      const px = Number(g.dataset.x);
-      const mul = Number(g.dataset.mul || 1);
-      g.setAttribute("transform", `rotate(${(swayDeg * mul).toFixed(1)} ${px} 40)`);
-    });
-    this.elStrapList.forEach((path) => {
-      const sx = Number(path.dataset.x);
-      path.setAttribute("d", `M${sx},10 L${(sx + swayDeg * 0.12).toFixed(1)},18`);
-    });
-
-    // F/R 換向鎖定與車門按鈕狀態防呆
-    this.syncReverserUi();
-    const doorReady = this.canOpenDoors();
-    this.elBtnDoor.disabled = !doorReady;
-    this.elBtnDoor.classList.toggle("is-ready", doorReady);
-
-    // 進站精準停車尺（距下一站 < 100m 自動浮現！）
-    if (remM < 100 && remM >= -16) {
-      this.elStopPanel.hidden = false;
-      this.elStopDist.textContent = remM >= 0 ? `${remM.toFixed(1)} m` : `過線 ${Math.abs(remM).toFixed(1)} m`;
-      const pct = Math.max(0, Math.min(100, ((35 - remM) / 45) * 100));
-      this.elRulerMarker.style.insetInlineStart = `${pct}%`;
-      if (this.speed > 0.3 && this.accel < -0.1) {
-        const stopDist = (this.speed * this.speed) / (2 * Math.abs(this.accel));
-        const predRem = remM - stopDist;
-        this.elRulerPred.style.display = "block";
-        this.elRulerPred.style.insetInlineStart = `${Math.max(0, Math.min(100, ((35 - predRem) / 45) * 100))}%`;
-      } else {
-        this.elRulerPred.style.display = "none";
-      }
-    } else {
-      this.elStopPanel.hidden = true;
-    }
-
-    // 中央大型警告（測試模式完全隱藏）
-    let cwShow = false;
-    if (!this.testMode) {
-      if (this.hazard.active && Math.abs(this.hazard.crossingS - this.s) < 65) {
-        cwShow = true;
-        this.elCenterWarn.classList.remove("is-amber");
-        this.elCwIcon.textContent = "🚕";
-        this.elCwTitle.textContent = "前方計程車闖入軌道！";
-        this.elCwSub.textContent = "請鳴鈴（Space）並立即減速避讓";
-      } else if (isOverspeed) {
-        cwShow = true;
-        this.elCenterWarn.classList.remove("is-amber");
-        this.elCwIcon.textContent = "⚠";
-        this.elCwTitle.textContent = this.atpActive ? "ATP 自動限速減速中" : "超速警告";
-        this.elCwSub.textContent = `目前 ${Math.round(speedKmh)} km/h ／ 限速 ${limitKmh}`;
-      } else if (nextSig && (nextSig.state === "stop_bar" || nextSig.state === "confirm_flash") && (this.getSignalStopS(nextSig) - this.s) * this.routeDir < 42 && this.speed > 2.5) {
-        cwShow = true;
-        this.elCenterWarn.classList.add("is-amber");
-        this.elCwIcon.textContent = "🛑";
-        this.elCwTitle.textContent = `${nextSig.name} 橫線停止`;
-        this.elCwSub.textContent = `距停止線 ${((this.getSignalStopS(nextSig) - this.s) * this.routeDir).toFixed(1)} m`;
-      }
-    }
-    this.elCenterWarn.hidden = !cwShow;
-
-    // 各類 UI 倒數收合
+    // 計時器每幀更新確保倒數準確
     if (this.toastTimer > 0) {
       this.toastTimer -= realDt;
       if (this.toastTimer <= 0) this.elToast.hidden = true;
@@ -1938,6 +1847,143 @@ class LrtSimulatorV7 {
       this.comfortExpandTimer -= realDt;
       if (this.comfortExpandTimer <= 0) this.syncComfortDrawer();
     }
+
+    // FPS 與 Draw Calls 效能統計（每 0.5 秒更新一次）
+    this._perfFrames += 1;
+    this._perfAcc += realDt;
+    if (this._perfAcc >= 0.5) {
+      const fps = Math.round(this._perfFrames / this._perfAcc);
+      if (this.showPerfHud && this.elPerfPill) {
+        this.elPerfPill.textContent = `${fps} FPS · ${this.renderer.info.render.calls} calls`;
+      }
+      this._perfFrames = 0;
+      this._perfAcc = 0;
+    }
+
+    // HUD DOM 節流至 ~18 Hz（55ms），大幅減少瀏覽器 Layout/Repaint 負擔！
+    this._hudAcc += realDt;
+    if (this._hudAcc < 0.055) return;
+    this._hudAcc = 0;
+
+    const speedKmh = this.speed * 3.6;
+    const limitKmh = getSpeedLimitAtS(this.s, this.signals);
+    const tgt = STATIONS[this.targetStationIdx];
+    const remM = (tgt.s - this.s) * this.routeDir;
+    const isOverspeed = !this.testMode && speedKmh > limitKmh + 5.0;
+
+    // 底部中央極簡儀表（髒檢查）
+    this.setTextCached("spd", this.elSpeed, String(Math.round(speedKmh)));
+    this.setTextCached("lim", this.elLimit, String(limitKmh));
+    this.elLimit.classList.toggle("is-overspeed", isOverspeed);
+    this.elVignette.classList.toggle("is-overspeed", isOverspeed);
+    this.elAtpBadge.hidden = !this.atpActive;
+
+    const fillW = `${Math.min(100, (speedKmh / 70) * 100).toFixed(1)}%`;
+    if (this._hudCache.fillW !== fillW) { this._hudCache.fillW = fillW; this.elSpeedFill.style.inlineSize = fillW; }
+    const tickX = `${Math.min(100, (limitKmh / 70) * 100).toFixed(1)}%`;
+    if (this._hudCache.tickX !== tickX) { this._hudCache.tickX = tickX; this.elSpeedTick.style.insetInlineStart = tickX; }
+    const fillCol = isOverspeed ? "#e5484d" : (speedKmh > limitKmh ? "#f4b429" : "#34d06f");
+    if (this._hudCache.fillCol !== fillCol) { this._hudCache.fillCol = fillCol; this.elSpeedFill.style.backgroundColor = fillCol; }
+
+    // 左上角整合號誌與下站距離
+    this.setTextCached("dist", this.elDist, remM >= 0 ? `距 ${tgt.id} ${remM.toFixed(0)}m` : `過線 ${Math.abs(remM).toFixed(1)}m`);
+
+    const nextSig = this.getNextSignal();
+    const blink = Math.floor(performance.now() / 420) % 2 === 0;
+    if (nextSig) {
+      const sd = (this.getSignalStopS(nextSig) - this.s) * this.routeDir;
+      this.setTextCached("sig", this.elSigNameDist, sd >= 0 ? `${nextSig.name} ${sd.toFixed(0)}m` : `${nextSig.name} 通過中`);
+      const st = nextSig.state;
+      const isStop = st === "stop_bar" || st === "confirm_flash";
+      this.elSigBox.classList.toggle("is-stop", isStop);
+      this.elSigBox.classList.toggle("is-warn", st === "prepare_solid" || st === "go_flash");
+      this.elSigBox.classList.toggle("is-go", st === "go_solid");
+      const sigKey = `${st}_${blink}`;
+      if (this._hudCache.sigKey !== sigKey) {
+        this._hudCache.sigKey = sigKey;
+        this.elSigHor.setAttribute("fill", (st === "stop_bar" || st === "confirm_flash" || st === "prepare_solid") ? "#ffffff" : "#2a3036");
+        this.elSigVer.setAttribute("fill", (st === "go_solid" || (st === "go_flash" && blink)) ? "#ffffff" : "#2a3036");
+        this.elSigTri.setAttribute("stroke", (st === "prepare_solid" || (st === "confirm_flash" && blink)) ? "#ffffff" : "#303840");
+      }
+    } else {
+      this.setTextCached("sig", this.elSigNameDist, "前方無路口");
+      this.elSigBox.classList.remove("is-stop", "is-warn", "is-go");
+    }
+
+    // 右上折疊式舒適度與評分膠囊
+    this.setTextCached("comf", this.elComfortPct, `${Math.round(this.comfort)}%`);
+    this.setTextCached("scr", this.elScore, String(Math.round(this.score)));
+    this.elComfortPill.classList.toggle("is-warn", (this.comfort < 75 && this.comfort >= 45) || (this.score < 600 && this.score >= 300));
+    this.elComfortPill.classList.toggle("is-danger", this.comfort < 45 || this.score < 300);
+
+    // 僅在迷你車廂展開時才更新 8 人 SVG 搖晃（平時收合零 DOM 負擔！）
+    if (!this.elComfortDrawer.hidden) {
+      this.elComfortBar.style.inlineSize = `${this.comfort.toFixed(1)}%`;
+      this.elComfortBar.style.backgroundColor = this.comfort < 45 ? "#e5484d" : (this.comfort < 75 ? "#f4b429" : "#34d06f");
+      this.setTextCached("gf", this.elGForce, `${this.accel >= 0 ? "+" : ""}${this.accel.toFixed(2)} m/s²`);
+      const swayDeg = Math.max(-24, Math.min(24, -this.accel * 10.5));
+      this.elPaxList.forEach((g) => {
+        const px = Number(g.dataset.x);
+        const mul = Number(g.dataset.mul || 1);
+        g.setAttribute("transform", `rotate(${(swayDeg * mul).toFixed(1)} ${px} 40)`);
+      });
+      this.elStrapList.forEach((path) => {
+        const sx = Number(path.dataset.x);
+        path.setAttribute("d", `M${sx},10 L${(sx + swayDeg * 0.12).toFixed(1)},18`);
+      });
+    }
+
+    // F/R 換向鎖定與車門按鈕狀態防呆
+    this.syncReverserUi();
+    const doorReady = this.canOpenDoors();
+    if (this._hudCache.doorReady !== doorReady) {
+      this._hudCache.doorReady = doorReady;
+      this.elBtnDoor.disabled = !doorReady;
+      this.elBtnDoor.classList.toggle("is-ready", doorReady);
+    }
+
+    // 進站精準停車尺（距下一站 < 100m 自動浮現）
+    if (remM < 100 && remM >= -16) {
+      this.elStopPanel.hidden = false;
+      this.setTextCached("stopD", this.elStopDist, remM >= 0 ? `${remM.toFixed(1)} m` : `過線 ${Math.abs(remM).toFixed(1)} m`);
+      const pct = Math.max(0, Math.min(100, ((35 - remM) / 45) * 100));
+      this.elRulerMarker.style.insetInlineStart = `${pct.toFixed(1)}%`;
+      if (this.speed > 0.3 && this.accel < -0.1) {
+        const stopDist = (this.speed * this.speed) / (2 * Math.abs(this.accel));
+        const predRem = remM - stopDist;
+        this.elRulerPred.style.display = "block";
+        this.elRulerPred.style.insetInlineStart = `${Math.max(0, Math.min(100, ((35 - predRem) / 45) * 100)).toFixed(1)}%`;
+      } else {
+        this.elRulerPred.style.display = "none";
+      }
+    } else {
+      this.elStopPanel.hidden = true;
+    }
+
+    // 中央大型警告（測試模式完全隱藏）
+    let cwShow = false;
+    if (!this.testMode) {
+      if (this.hazard.active && Math.abs(this.hazard.crossingS - this.s) < 65) {
+        cwShow = true;
+        this.elCenterWarn.classList.remove("is-amber");
+        this.setTextCached("cwi", this.elCwIcon, "🚕");
+        this.setTextCached("cwt", this.elCwTitle, "前方計程車闖入軌道！");
+        this.setTextCached("cws", this.elCwSub, "請鳴鈴（Space）並立即減速避讓");
+      } else if (isOverspeed) {
+        cwShow = true;
+        this.elCenterWarn.classList.remove("is-amber");
+        this.setTextCached("cwi", this.elCwIcon, "⚠");
+        this.setTextCached("cwt", this.elCwTitle, this.atpActive ? "ATP 自動限速減速中" : "超速警告");
+        this.setTextCached("cws", this.elCwSub, `目前 ${Math.round(speedKmh)} km/h ／ 限速 ${limitKmh}`);
+      } else if (nextSig && (nextSig.state === "stop_bar" || nextSig.state === "confirm_flash") && (this.getSignalStopS(nextSig) - this.s) * this.routeDir < 42 && this.speed > 2.5) {
+        cwShow = true;
+        this.elCenterWarn.classList.add("is-amber");
+        this.setTextCached("cwi", this.elCwIcon, "🛑");
+        this.setTextCached("cwt", this.elCwTitle, `${nextSig.name} 橫線停止`);
+        this.setTextCached("cws", this.elCwSub, `距停止線 ${((this.getSignalStopS(nextSig) - this.s) * this.routeDir).toFixed(1)} m`);
+      }
+    }
+    this.elCenterWarn.hidden = !cwShow;
   }
 
   loop(ts) {

@@ -3,6 +3,7 @@
 // - 內裝：第 1 節車廂配備地板、座椅、扶手欄杆、8 支吊環與 8 位會隨慣性前後搖晃的 3D 乘客！
 
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js";
+import { elevationAtS } from "./route_top10.js";
 import { loadCitadis305Template, cloneCitadis305 } from "./tram_loader.js";
 
 export function createPlayerTrain(scene) {
@@ -146,13 +147,28 @@ export function createPlayerTrain(scene) {
   }
 
   scene.add(root);
+  root.rotation.order = "YXZ";
 
   return {
     root,
     update(pose, accelMs2, cameraMode, routeDir = 1, pantoLift = 0) {
       const trackOffset = routeDir === 1 ? 0 : -5.35;
-      root.position.copy(pose.pos).addScaledVector(pose.right, trackOffset);
+      // 雙點高程取樣（車頭 s 到車尾 s - 33.4m），讓 33.4m 列車精準貼合上下橋坡度不穿模！
+      const trainLen = 33.4;
+      const yFront = elevationAtS(pose.s);
+      const yMid = elevationAtS(pose.s - routeDir * (trainLen * 0.5));
+      const yRear = elevationAtS(pose.s - routeDir * trainLen);
+      const pitch = Math.atan2(yFront - yRear, trainLen);
+      // 橋頂凸坡淨空補償 + 鋼軌頂面高度 (0.11m)，防止低地板車裙吃進橋面
+      const crestClearance = Math.max(0, yMid - 0.5 * (yFront + yRear));
+
+      root.position.set(
+        pose.pos.x + pose.right.x * trackOffset,
+        yFront + 0.11 + crestClearance,
+        pose.pos.z + pose.right.z * trackOffset
+      );
       root.rotation.y = routeDir === 1 ? pose.yaw : pose.yaw + Math.PI;
+      root.rotation.x = pitch;
 
       // 平滑升／降車頂快充集電弓
       if (glbTram) {

@@ -6,7 +6,7 @@
 //     * 輕軌準備／通行（prepare_solid / go_solid）→ 橫向紅燈，未進路口者煞停排隊，已在軌道者加速淨空！
 
 import * as THREE from "three";
-import { TOTAL_LENGTH, getPoseAtS } from "./route_top10.js";
+import { TOTAL_LENGTH, getPoseAtS, elevationAtS } from "./route_top10.js";
 import { loadCitadis305Template, cloneCitadis305 } from "./tram_loader.js";
 import { loadVehiclesKit, cloneWithTint } from "./asset_loader.js";
 
@@ -173,13 +173,14 @@ export function createCityTraffic(scene, signals = []) {
     },
 
     update(dt, playerS, routeDir = 1) {
-      // 1. 對向輕軌列車（零 clone 暫存計算）
+      // 1. 對向輕軌列車（零 clone + 上下橋雙點坡度俯仰貼合，絕不穿進橋面！）
       const oncomingOffsetR = routeDir === 1 ? -5.35 : 0;
+      const oncomingMoveDir = routeDir === 1 ? -1 : 1;
       oncomingTrams.forEach((tram, idx) => {
         const active = tram.ready && idx < maxActiveTrams;
         tram.mesh.visible = active;
         if (!active) return;
-        tram.s += (routeDir === 1 ? -1 : 1) * tram.speedMs * dt;
+        tram.s += oncomingMoveDir * tram.speedMs * dt;
         if (routeDir === 1) {
           if (tram.s < playerS - 180 || tram.s > playerS + 900 || tram.s < 20) {
             tram.s = Math.min(TOTAL_LENGTH - 60, playerS + 320 + Math.random() * 240);
@@ -190,12 +191,20 @@ export function createCityTraffic(scene, signals = []) {
           }
         }
         const pose = getPoseAtS(tram.s);
+        const yFront = elevationAtS(tram.s + oncomingMoveDir * 16.7);
+        const yMid = elevationAtS(tram.s);
+        const yRear = elevationAtS(tram.s - oncomingMoveDir * 16.7);
+        const pitch = Math.atan2(yFront - yRear, 33.4);
+        const yCenter = Math.max(yMid, 0.5 * (yFront + yRear)) + 0.11;
+
+        tram.mesh.rotation.order = "YXZ";
         tram.mesh.position.set(
           pose.pos.x + pose.right.x * oncomingOffsetR,
-          pose.pos.y,
+          yCenter,
           pose.pos.z + pose.right.z * oncomingOffsetR
         );
         tram.mesh.rotation.y = routeDir === 1 ? pose.yaw + Math.PI : pose.yaw;
+        tram.mesh.rotation.x = pitch;
       });
 
       // 2. 主線兩側伴行車流（縮短至 320m 剔除、零 clone）

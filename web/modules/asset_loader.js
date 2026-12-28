@@ -139,6 +139,21 @@ export async function loadCockpitGlb() {
   return { root, wiper };
 }
 
+export async function loadCabinKit() {
+  const scene = await loadGlb("./models/citadis_cabin.glb");
+  enhanceMaterials(scene, { castShadow: false, receiveShadow: true, envIntensity: 0.42 });
+  return extractNamed(scene, [
+    "CabinShell",
+    "HandStrap",
+    "Pax_StandHold",
+    "Pax_StandHold_R",
+    "Pax_StandHoodie",
+    "Pax_StandHoodie_R",
+    "Pax_Seated",
+    "Pax_Seated_F",
+  ]);
+}
+
 export function cloneWithTint(template, matNameSubstring, colorHex) {
   const copy = template.clone(true);
   if (colorHex !== undefined) {

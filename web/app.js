@@ -1696,10 +1696,11 @@ class LrtSimulatorV7 {
       lookTarget.copy(behind.pos);
       lookTarget.y += 1.8;
     } else if (this.cameraMode === "cabin") {
-      eye.copy(pose.pos).addScaledVector(pose.tangent, -1.6).addScaledVector(pose.right, 0.06);
-      eye.y += 2.02;
-      lookTarget.copy(pose.pos).addScaledVector(pose.tangent, -8.5);
-      lookTarget.y += 1.48;
+      // 明亮高雄輕軌車廂視角：平視走道、雙側坐站乘客與車頂 LED 顯示屏
+      eye.copy(pose.pos).addScaledVector(pose.tangent, -1.35);
+      eye.y += 1.92;
+      lookTarget.copy(pose.pos).addScaledVector(pose.tangent, -9.2);
+      lookTarget.y += 1.66;
     }
 
     // 非側視模式套用自由轉頭偏移（重用預配暫存向量，零每幀 GC！）
@@ -1739,7 +1740,8 @@ class LrtSimulatorV7 {
     if (this.playerTrain) {
       const nearStation = STATIONS.some((st) => Math.abs(st.s - this.s) < 22);
       const pantoLift = (!this.testMode && nearStation && this.speed < 0.15) ? 1.0 : 0.0;
-      this.playerTrain.update(getPoseAtS(this.s), this.accel, this.cameraMode, this.routeDir, pantoLift);
+      const routeTxt = this.elRoute ? this.elRoute.textContent : "";
+      this.playerTrain.update(getPoseAtS(this.s), this.accel, this.cameraMode, this.routeDir, pantoLift, routeTxt);
     }
 
     if (this.sky) this.sky.position.copy(eye);

@@ -1,10 +1,32 @@
-// 玩家專屬 3D 高雄輕軌列車（供上方俯視與車廂乘客視角使用）
-// - 外觀：綠白塗裝 Alstom Citadis 305 三節編組（本地座標：車頭位於 z = 0，朝 -Z 前進，車尾向 +Z 延伸）
-// - 內裝：第 1 節車廂配備地板、座椅、扶手欄杆、8 支吊環與 8 位會隨慣性前後搖晃的 3D 乘客！
+// 玩家專屬 3D 高雄輕軌列車（供側視全車與車廂乘客視角使用）
+// - 外觀：Blender 5 節 Alstom Citadis 305（citadis305.glb，含進站集電弓與上下橋坡度貼合）
+// - 內裝：Blender 高雄輕軌明亮奶白車廂（citadis_cabin.glb：雙條 LED 燈帶、綠白座椅、黃色刷卡機、
+//         動態 LED 路線顯示屏、6 位抓吊環站立乘客＋4 位就座乘客與慣性搖晃！）
 
-import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js";
+import * as THREE from "three";
 import { elevationAtS } from "./route_top10.js";
 import { loadCitadis305Template, cloneCitadis305 } from "./tram_loader.js";
+import { loadCabinKit, cloneWithTint } from "./asset_loader.js";
+
+function makeLedSignTexture(text) {
+  const c = document.createElement("canvas");
+  c.width = 512;
+  c.height = 104;
+  const ctx = c.getContext("2d");
+  ctx.fillStyle = "#101816";
+  ctx.fillRect(0, 0, 512, 104);
+  ctx.strokeStyle = "#2b4238";
+  ctx.lineWidth = 4;
+  ctx.strokeRect(4, 4, 504, 96);
+  ctx.fillStyle = "#b8f7cd";
+  ctx.font = "800 34px 'Noto Sans TC', 'Microsoft JhengHei', sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(text || "高雄輕軌", 256, 54);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
 
 export function createPlayerTrain(scene) {
   const root = new THREE.Group();
@@ -12,154 +34,136 @@ export function createPlayerTrain(scene) {
   const interior = new THREE.Group();
   root.add(exterior, interior);
 
-  const matGlass = new THREE.MeshStandardMaterial({
-    color: 0x7cb0ca,
-    roughness: 0.12,
-    metalness: 0.4,
-    transparent: true,
-    opacity: 0.32,
-  });
-  const matBellows = new THREE.MeshLambertMaterial({ color: 0x2b3136 });
-
-  // ---------- 1. 載入 Blender 精雕 5 節 Alstom Citadis 305 外觀（供俯視視角） ----------
+  // ---------- 1. 載入 Blender 精雕 5 節 Alstom Citadis 305 外觀（供側視視角） ----------
   let glbTram = null;
   let currentPanto = 0;
   loadCitadis305Template()
     .then((tpl) => {
       glbTram = cloneCitadis305(tpl);
-      // 模型全長 33.4m 置中於原點，後移 +16.7m 使車頭鼻尖精準對齊玩家座標 s，-Z 朝前！
       glbTram.group.position.set(0, 0, 16.7);
       exterior.add(glbTram.group);
     })
     .catch((err) => console.warn("Failed to load citadis305.glb for player train:", err));
 
-  // ---------- 2. 精緻 3D 車廂內裝與 8 位搖晃乘客（供「車廂乘客」視角） ----------
-  const matFloor = new THREE.MeshLambertMaterial({ color: 0x455059 });
-  const matWall = new THREE.MeshLambertMaterial({ color: 0xe6ece9, side: THREE.DoubleSide });
-  const matRail = new THREE.MeshStandardMaterial({ color: 0xc8d2d6, metalness: 0.8, roughness: 0.25 });
-  const matSeat = new THREE.MeshLambertMaterial({ color: 0x2a8c57 });
-
-  const floor = new THREE.Mesh(new THREE.BoxGeometry(2.44, 0.12, 10.6), matFloor);
-  floor.position.set(0, 0.48, 5.2);
-  interior.add(floor);
-
-  const ceiling = new THREE.Mesh(new THREE.BoxGeometry(2.46, 0.1, 10.6), matWall);
-  ceiling.position.set(0, 2.86, 5.2);
-  interior.add(ceiling);
-
-  // 左右半透明車窗＋下牆板（讓外面真實街景透進來！）
-  for (const sx of [-1.22, 1.22]) {
-    const lowerWall = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.72, 10.6), matWall);
-    lowerWall.position.set(sx, 0.88, 5.2);
-    const sideGlass = new THREE.Mesh(new THREE.BoxGeometry(0.04, 1.56, 10.2), matGlass);
-    sideGlass.position.set(sx, 2.02, 5.2);
-    interior.add(lowerWall, sideGlass);
-
-    // 側邊綠絨長椅
-    const bench = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.14, 7.6), matSeat);
-    bench.position.set(sx > 0 ? sx - 0.24 : sx + 0.24, 0.92, 5.6);
-    const benchBase = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.36, 7.4), matBellows);
-    benchBase.position.set(sx > 0 ? sx - 0.24 : sx + 0.24, 0.7, 5.6);
-    interior.add(bench, benchBase);
-  }
-
-  // 車廂後壁（風擋門）
-  const rearWall = new THREE.Mesh(new THREE.BoxGeometry(2.44, 2.4, 0.14), matWall);
-  rearWall.position.set(0, 1.68, 10.45);
-  interior.add(rearWall);
-
-  // 兩排上方不鏽鋼扶手桿
-  for (const rx of [-0.46, 0.46]) {
-    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 9.6, 8), matRail);
-    bar.rotation.x = Math.PI / 2;
-    bar.position.set(rx, 2.38, 5.2);
-    interior.add(bar);
-  }
-
-  // 8 位立體 3D 站立乘客（含頭部、身體、雙腿與吊環），依加減速慣性同步前後傾！
-  const shirtColors = [0x8fd3a8, 0x6bb5e8, 0xf2a65a, 0xd8e3e8, 0xc39be8, 0xe98aa6, 0x5ec9b8, 0xf0d264];
-  const skinColors = [0xf3d8c4, 0xe8c8b0, 0xf5dcc9, 0xe2c2a8];
+  // ---------- 2. 載入 Blender 明亮高雄輕軌車廂與坐站乘客（供「車廂」視角） ----------
   const passengers = [];
   const straps = [];
 
-  for (let i = 0; i < 8; i++) {
-    const row = Math.floor(i / 2);
-    const side = i % 2 === 0 ? -1 : 1;
-    const pz = 2.6 + row * 1.85;
-    const px = side * (0.42 + (i % 3 === 0 ? 0.08 : 0));
+  // 車廂專用柔和室內補光（只在 cabin 視角開啟，暖白光讓切面低模乘客展現溫潤立體陰影！）
+  const cabinLight1 = new THREE.PointLight(0xfff4e2, 1.55, 13, 1.3);
+  cabinLight1.position.set(-0.25, 2.38, 3.6);
+  const cabinLight2 = new THREE.PointLight(0xfff4e2, 1.35, 13, 1.3);
+  cabinLight2.position.set(0.25, 2.38, 8.2);
+  interior.add(cabinLight1, cabinLight2);
 
-    // 吊環 Pivot（略微靠前至扶手外側，避免擋到臉部）
-    const strapPivot = new THREE.Group();
-    strapPivot.position.set(side * 0.46, 2.38, pz - 0.12);
-    const strapLine = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.011, 0.011, 0.28, 6),
-      new THREE.MeshBasicMaterial({ color: 0xdfe8e3 })
-    );
-    strapLine.position.y = -0.14;
-    const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(0.055, 0.013, 6, 14),
-      new THREE.MeshBasicMaterial({ color: 0xf4c430 })
-    );
-    ring.position.y = -0.32;
-    strapPivot.add(strapLine, ring);
-    interior.add(strapPivot);
-    straps.push({ pivot: strapPivot, mul: 0.9 + (i % 4) * 0.1 });
+  // 車頂懸掛動態 LED 路線顯示牌（正對車廂鏡頭）
+  let lastRouteText = "";
+  const ledCanvasMat = new THREE.MeshBasicMaterial({ map: makeLedSignTexture("C3 前鎮之星 → C5 夢時代") });
+  const ledPlane = new THREE.Mesh(new THREE.PlaneGeometry(1.02, 0.21), ledCanvasMat);
+  ledPlane.position.set(0, 2.42, 4.50);
+  ledPlane.rotation.y = Math.PI; // 面向鏡頭（鏡頭位於 z≈1.35 看向 +Z）
+  interior.add(ledPlane);
 
-    // 乘客 Pivot（腳底在地板 y = 0.54m）
-    const pax = new THREE.Group();
-    pax.position.set(px, 0.54, pz);
+  loadCabinKit()
+    .then((kit) => {
+      if (kit.CabinShell) {
+        interior.add(kit.CabinShell.clone(true));
+      }
 
-    const torso = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.14, 0.16, 0.62, 10),
-      new THREE.MeshLambertMaterial({ color: shirtColors[i] })
-    );
-    torso.position.y = 1.06;
+      // 兩排黃色三角拉環（掛於上方不鏽鋼橫桿 x=±0.56, y=2.26，與站立乘客拳頭精準對齊！）
+      if (kit.HandStrap) {
+        const strapZs = [2.6, 3.85, 5.10, 6.35, 7.60, 8.85];
+        for (const side of [-1, 1]) {
+          strapZs.forEach((sz, i) => {
+            const pivot = new THREE.Group();
+            pivot.position.set(side * 0.56, 2.26, sz);
+            const st = kit.HandStrap.clone(true);
+            pivot.add(st);
+            interior.add(pivot);
+            straps.push({ pivot, mul: 0.9 + (i % 3) * 0.1 });
+          });
+        }
+      }
 
-    const head = new THREE.Mesh(
-      new THREE.SphereGeometry(0.135, 12, 10),
-      new THREE.MeshLambertMaterial({ color: skinColors[i % skinColors.length] })
-    );
-    head.position.y = 1.54;
+      // 6 位單手抓拉環站立乘客（左排舉靠左窗的左手、右排舉靠右窗的右手，拳頭剛好扣在黃色拉環底桿且完全不擋側臉！）
+      if (kit.Pax_StandHold) {
+        const standSpecs = [
+          // 螢幕左側（+X 排）：舉左手（handRight: false），面朝前略向右窗看，露出帥氣 3/4 側臉＋耳側握環
+          { x: 0.36, z: 3.79, yaw: -Math.PI / 2 + 0.32, shirt: 0x734a2c, pants: 0x2c4b69, cuff: 0x4b7091, hoodie: false, handRight: false, scale: 1.00 },
+          { x: 0.36, z: 5.04, yaw: -Math.PI / 2 + 0.25, shirt: 0x2c405e, pants: 0x8d7b63, cuff: 0xa8977f, hoodie: false, handRight: false, scale: 0.99 },
+          { x: 0.36, z: 6.29, yaw: -Math.PI / 2 + 0.20, shirt: 0x2f7d64, pants: 0x2b3e57, cuff: 0x445d7c, hoodie: false, handRight: false, scale: 0.97 },
+          // 螢幕右側（-X 排）：舉右手（handRight: true），面朝前略向左窗看，手臂靠窗完全不遮臉！
+          { x: -0.36, z: 3.79, yaw: -Math.PI / 2 - 0.30, shirt: 0xd0d6d9, pants: 0x1d2638, cuff: 0x303d54, hoodie: true, handRight: true, scale: 1.01 },
+          { x: -0.36, z: 5.04, yaw: -Math.PI / 2 - 0.24, shirt: 0x9c424e, pants: 0x2c4666, cuff: 0x486688, hoodie: true, handRight: true, scale: 0.97 },
+          { x: -0.36, z: 6.29, yaw: -Math.PI / 2 - 0.22, shirt: 0x9e7d52, pants: 0x252c36, cuff: 0x3d4654, hoodie: false, handRight: true, scale: 0.96 },
+        ];
+        standSpecs.forEach((sp, i) => {
+          const holder = new THREE.Group();
+          holder.position.set(sp.x, 0.49, sp.z);
+          let base = kit.Pax_StandHold;
+          if (sp.hoodie && sp.handRight && kit.Pax_StandHoodie_R) base = kit.Pax_StandHoodie_R;
+          else if (sp.hoodie && kit.Pax_StandHoodie) base = kit.Pax_StandHoodie;
+          else if (!sp.hoodie && sp.handRight && kit.Pax_StandHold_R) base = kit.Pax_StandHold_R;
+          const pax = cloneWithTint(base, "ShirtMat", sp.shirt);
+          // 同步微調每位乘客的褲子與反摺褲管顏色，呈現自然豐富層次
+          pax.traverse((ch) => {
+            if (!ch.isMesh || !ch.material) return;
+            const mats = Array.isArray(ch.material) ? ch.material : [ch.material];
+            const mapped = mats.map((m) => {
+              if (m.name === "PantsMat") {
+                const c = m.clone();
+                c.color.setHex(sp.pants);
+                return c;
+              }
+              if (m.name === "CuffMat") {
+                const c = m.clone();
+                c.color.setHex(sp.cuff);
+                return c;
+              }
+              return m;
+            });
+            ch.material = Array.isArray(ch.material) ? mapped : mapped[0];
+          });
+          pax.rotation.y = sp.yaw;
+          pax.scale.setScalar(sp.scale);
+          holder.add(pax);
+          interior.add(holder);
+          passengers.push({ group: holder, mul: 0.88 + (i % 4) * 0.08 });
+        });
+      }
 
-    const hair = new THREE.Mesh(
-      new THREE.SphereGeometry(0.14, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55),
-      new THREE.MeshLambertMaterial({ color: i % 2 === 0 ? 0x241d18 : 0x3b2c22 })
-    );
-    hair.position.y = 1.56;
-
-    const legMat = new THREE.MeshLambertMaterial({ color: i % 2 === 0 ? 0x2d3b46 : 0x3c4c57 });
-    const legL = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.05, 0.72, 8), legMat);
-    legL.position.set(-0.075, 0.36, 0);
-    const legR = legL.clone();
-    legR.position.x = 0.075;
-
-    // 舉起手抓吊環
-    const arm = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.036, 0.036, 0.52, 6),
-      new THREE.MeshLambertMaterial({ color: shirtColors[i] })
-    );
-    arm.position.set(side * 0.06, 1.48, -0.05);
-    arm.rotation.z = side * 0.18;
-
-    pax.add(legL, legR, torso, head, hair, arm);
-    interior.add(pax);
-    passengers.push({ group: pax, mul: 0.88 + (i % 4) * 0.1 });
-  }
+      // 4 位坐在綠白座椅上的男女乘客（自然面向走道與窗外，含女生溫柔鮑伯頭！）
+      if (kit.Pax_Seated) {
+        const seatSpecs = [
+          { x: -0.94, z: 4.68, yaw: 0.08, shirt: 0x3b6a8c, scale: 0.98, female: false },
+          { x: 0.94, z: 4.68, yaw: Math.PI - 0.10, shirt: 0xe6e4de, scale: 0.94, female: true },
+          { x: 0.94, z: 5.41, yaw: Math.PI + 0.06, shirt: 0xc97b84, scale: 0.93, female: true },
+          { x: -0.94, z: 6.14, yaw: -0.06, shirt: 0x4f7d58, scale: 0.97, female: false },
+        ];
+        for (const sp of seatSpecs) {
+          const base = (sp.female && kit.Pax_Seated_F) ? kit.Pax_Seated_F : kit.Pax_Seated;
+          const pax = cloneWithTint(base, "ShirtMat", sp.shirt);
+          pax.position.set(sp.x, 0.49, sp.z);
+          pax.rotation.y = sp.yaw;
+          pax.scale.setScalar(sp.scale);
+          interior.add(pax);
+        }
+      }
+    })
+    .catch((err) => console.warn("Failed to load citadis_cabin.glb:", err));
 
   scene.add(root);
   root.rotation.order = "YXZ";
 
   return {
     root,
-    update(pose, accelMs2, cameraMode, routeDir = 1, pantoLift = 0) {
+    update(pose, accelMs2, cameraMode, routeDir = 1, pantoLift = 0, routeText = "") {
       const trackOffset = routeDir === 1 ? 0 : -5.35;
-      // 雙點高程取樣（車頭 s 到車尾 s - 33.4m），讓 33.4m 列車精準貼合上下橋坡度不穿模！
       const trainLen = 33.4;
       const yFront = elevationAtS(pose.s);
       const yMid = elevationAtS(pose.s - routeDir * (trainLen * 0.5));
       const yRear = elevationAtS(pose.s - routeDir * trainLen);
       const pitch = Math.atan2(yFront - yRear, trainLen);
-      // 橋頂凸坡淨空補償 + 鋼軌頂面高度 (0.11m)，防止低地板車裙吃進橋面
       const crestClearance = Math.max(0, yMid - 0.5 * (yFront + yRear));
 
       root.position.set(
@@ -170,18 +174,27 @@ export function createPlayerTrain(scene) {
       root.rotation.y = routeDir === 1 ? pose.yaw : pose.yaw + Math.PI;
       root.rotation.x = pitch;
 
-      // 平滑升／降車頂快充集電弓
       if (glbTram) {
         currentPanto += (pantoLift - currentPanto) * 0.08;
         glbTram.setPantograph(currentPanto);
       }
 
-      // 依視角自動切換外殼／內裝顯示，避免擋住駕駛室或車廂鏡頭
+      const isCabin = cameraMode === "cabin";
+      cabinLight1.visible = isCabin;
+      cabinLight2.visible = isCabin;
+
+      if (isCabin && routeText && routeText !== lastRouteText) {
+        lastRouteText = routeText;
+        if (ledCanvasMat.map) ledCanvasMat.map.dispose();
+        ledCanvasMat.map = makeLedSignTexture(routeText);
+        ledCanvasMat.needsUpdate = true;
+      }
+
       if (cameraMode === "side" || cameraMode === "top") {
         root.visible = true;
         exterior.visible = true;
         interior.visible = false;
-      } else if (cameraMode === "cabin") {
+      } else if (isCabin) {
         root.visible = true;
         exterior.visible = false;
         interior.visible = true;
@@ -189,13 +202,15 @@ export function createPlayerTrain(scene) {
         root.visible = false;
       }
 
-      // 乘客與吊環依縱向加減速慣性前後傾斜
-      const tiltRad = THREE.MathUtils.clamp(accelMs2 * 0.18, -0.34, 0.34);
-      for (const p of passengers) {
-        p.group.rotation.x = tiltRad * p.mul;
-      }
-      for (const s of straps) {
-        s.pivot.rotation.x = tiltRad * 1.4 * s.mul;
+      // 站立乘客與拉環依縱向加減速慣性前後搖晃
+      if (isCabin) {
+        const tiltRad = THREE.MathUtils.clamp(accelMs2 * 0.15, -0.28, 0.28);
+        for (const p of passengers) {
+          p.group.rotation.x = tiltRad * p.mul;
+        }
+        for (const s of straps) {
+          s.pivot.rotation.x = tiltRad * 1.45 * s.mul;
+        }
       }
     },
   };

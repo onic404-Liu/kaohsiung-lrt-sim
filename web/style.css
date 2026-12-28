@@ -42,6 +42,13 @@ html, body {
   block-size: 100%;
   display: block;
 }
+#gl-canvas {
+  cursor: grab;
+  touch-action: none;
+}
+#gl-canvas.is-dragging {
+  cursor: grabbing;
+}
 .fx-layer { pointer-events: none; z-index: 2; }
 
 /* 第一人稱駕駛室前擋風玻璃窗框與雨刷 */
@@ -160,7 +167,7 @@ html, body {
   position: absolute;
   inset-block-start: max(0.75rem, env(safe-area-inset-top));
   inset-inline-end: max(0.85rem, env(safe-area-inset-right));
-  z-index: 12;
+  z-index: 22;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
@@ -217,6 +224,78 @@ html, body {
   border-color: rgba(52, 208, 111, 0.6);
   color: #d7ffe6;
 }
+
+/* 視角展開選單 */
+.cam-menu-wrap { position: relative; }
+.cam-caret { font-size: 0.64rem; opacity: 0.8; margin-inline-start: -0.08rem; }
+.cam-popover {
+  position: absolute;
+  inset-block-start: calc(100% + 0.36rem);
+  inset-inline-end: 0;
+  z-index: 25;
+  inline-size: 168px;
+  padding: 0.36rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  background: var(--glass-strong);
+}
+.cam-opt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 0.38rem 0.56rem;
+  border-radius: 9px;
+  cursor: pointer;
+  min-block-size: 32px;
+  text-align: start;
+}
+.cam-opt:hover { background: rgba(255, 255, 255, 0.08); }
+.cam-opt.is-active {
+  background: rgba(31, 160, 86, 0.28);
+  color: #dcffe8;
+  box-shadow: inset 0 0 0 1px rgba(52, 208, 111, 0.65);
+}
+.cam-opt kbd {
+  font-family: inherit;
+  font-size: 0.66rem;
+  font-weight: 700;
+  padding: 0.06rem 0.32rem;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--muted);
+}
+.cam-sep {
+  block-size: 1px;
+  background: rgba(255, 255, 255, 0.12);
+  margin: 0.16rem 0.2rem;
+}
+.cam-zoom-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.24rem;
+}
+.cam-mini-btn {
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 0.28rem 0.34rem;
+  border-radius: 8px;
+  cursor: pointer;
+  min-block-size: 30px;
+}
+.cam-mini-btn:hover { background: rgba(255, 255, 255, 0.14); }
+.cam-reset-btn { color: #ffd97d; }
 
 .comfort-pill {
   display: inline-flex;
@@ -891,6 +970,7 @@ dialog::backdrop {
   .glass-btn { padding: 0.2rem 0.46rem; font-size: 0.68rem; min-block-size: 30px; gap: 0.2rem; }
   .comfort-pill { font-size: 0.66rem; padding: 0.2rem 0.5rem; }
   .comfort-drawer { inline-size: 196px; }
+  .cam-popover { inline-size: 158px; max-inline-size: calc(100vw - 1rem); }
 
   .master-controller {
     inset-inline-start: 0.42rem;

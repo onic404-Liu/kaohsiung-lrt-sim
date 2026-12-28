@@ -73,10 +73,26 @@
           <button type="button" class="seg-btn" data-mul="2" aria-pressed="false">2x</button>
           <button type="button" class="seg-btn" data-mul="3" aria-pressed="false">3x</button>
         </div>
-        <button id="btn-cam-cycle" type="button" class="glass-btn" aria-label="循環切換攝影機視角">
-          <span aria-hidden="true">📹</span>
-          <span id="cam-label">駕駛座</span>
-        </button>
+        <div class="cam-menu-wrap">
+          <button id="btn-cam-menu" type="button" class="glass-btn" aria-expanded="false" aria-controls="cam-popover" aria-haspopup="menu" aria-label="展開視角選單">
+            <span aria-hidden="true">📹</span>
+            <span id="cam-label">駕駛座</span>
+            <span class="cam-caret" aria-hidden="true">▾</span>
+          </button>
+          <div id="cam-popover" class="glass-card cam-popover" role="menu" aria-label="選擇與調整視角" hidden>
+            <button type="button" class="cam-opt is-active" role="menuitemradio" aria-checked="true" data-cam="cockpit"><span>駕駛座</span><kbd>1</kbd></button>
+            <button type="button" class="cam-opt" role="menuitemradio" aria-checked="false" data-cam="front"><span>車頭</span><kbd>2</kbd></button>
+            <button type="button" class="cam-opt" role="menuitemradio" aria-checked="false" data-cam="side"><span>側視（環繞）</span><kbd>3</kbd></button>
+            <button type="button" class="cam-opt" role="menuitemradio" aria-checked="false" data-cam="back"><span>尾端</span><kbd>4</kbd></button>
+            <button type="button" class="cam-opt" role="menuitemradio" aria-checked="false" data-cam="cabin"><span>車廂</span><kbd>5</kbd></button>
+            <div class="cam-sep" role="separator"></div>
+            <div id="cam-zoom-row" class="cam-zoom-row" aria-label="調整側視距離">
+              <button id="btn-cam-zoom-out" type="button" class="cam-mini-btn" aria-label="拉遠視角">－ 拉遠</button>
+              <button id="btn-cam-zoom-in" type="button" class="cam-mini-btn" aria-label="拉近視角">＋ 拉近</button>
+            </div>
+            <button id="btn-cam-reset" type="button" class="cam-opt cam-reset-btn" role="menuitem"><span>↺ 回正視角</span><kbd>V</kbd></button>
+          </div>
+        </div>
         <button id="btn-settings" type="button" class="glass-btn" command="show-modal" commandfor="settings-dialog" aria-label="開啟設定">
           <span aria-hidden="true">⚙</span>
           <span>設定</span>
@@ -343,7 +359,7 @@
         <ul>
           <li><strong>直立主控推桿</strong>：左側上下拖曳滑鼠／單指滑動，或點擊 <code>P4–B4</code> 段位鈕、<code>EB</code> 急煞鍵。鍵盤 <kbd>W</kbd>/<kbd>S</kbd>（或方向鍵）上下調整（按住 <kbd>Shift</kbd> 為微調）、<kbd>A</kbd>/<kbd>D</kbd> 切換段位、<kbd>X</kbd> 回 <code>N</code> 惰行、<kbd>E</kbd> 緊急煞車。</li>
           <li><strong>情境互動</strong>：<kbd>Space</kbd> 鳴放雙響警鈴（接近路口或計程車闖入時提前鳴鈴加分 +10）；停妥於月台範圍（速度 0）後點右下 <strong>🚪 車門</strong> 開門結算。</li>
-          <li><strong>視角與倍速</strong>：<kbd>C</kbd> 循環切換 <code>駕駛座 / 車頭 / 側視 / 尾端 / 車廂</code>；右上 <code>1x / 2x / 3x</code> 僅調整模擬時間步長，不會扭曲真實時速。</li>
+          <li><strong>視角與倍速</strong>：點擊右上 <strong>📹 視角</strong> 展開選單直達 5 種視角（或按 <kbd>1</kbd>–<kbd>5</kbd>、<kbd>C</kbd> 循環）；在 3D 畫面上<strong>滑鼠拖曳／手機單指滑動</strong>可自由轉頭或 360° 環繞看車（雙指捏合或選單 <code>＋/－</code> 縮放），<strong>雙擊畫面或按 <kbd>V</kbd></strong> 平滑回正。右上 <code>1x / 2x / 3x</code> 僅調整模擬時間步長，不會扭曲真實時速。</li>
         </ul>
         <h2>超速防護與動態舒適度</h2>
         <ul>

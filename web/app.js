@@ -203,6 +203,12 @@ class LrtSimulatorV7 {
     this.limitAssist = false;
     this.showCabFrame = true;
     this.cameraMode = "cockpit";
+    // 自由視角偏移（目標與平滑插值）＋ 側視環繞距離
+    this.camYawOff = 0;
+    this.camPitchOff = 0;
+    this.camYawCur = 0;
+    this.camPitchCur = 0;
+    this.sideDist = 31;
     this.qualityLevel = "high";
     this.bufferWarned = false;
 
@@ -422,9 +428,13 @@ class LrtSimulatorV7 {
     this.scene.environmentIntensity = 0.36;
     pmrem.dispose();
 
-    // 攝影機（near 設 0.12 讓 3D 駕駛室 A 柱與雨刷不被裁切，並將 camera 加入 scene！）
+    // 攝影機（near 設 0.12 讓 3D 駕駛室 A 柱與雨刷不被裁切）
     this.camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.12, 5400);
     this.scene.add(this.camera);
+
+    // 獨立的 3D 駕駛室錨點（固定在車頭朝向，自由轉頭時 A 柱與儀表台留在車頭更真實！）
+    this.cabAnchor = new THREE.Group();
+    this.scene.add(this.cabAnchor);
 
     // 載入 Blender 3D 駕駛室座艙（取代 2D SVG 窗框，讓陽光真實灑在立體 A 柱與儀表台！）
     this.cockpit3d = null;
@@ -433,7 +443,7 @@ class LrtSimulatorV7 {
       .then(({ root, wiper }) => {
         this.cockpit3d = root;
         this.cockpitWiper3d = wiper;
-        this.camera.add(root);
+        this.cabAnchor.add(root);
         this.syncCabOverlayVisibility();
       })
       .catch((err) => console.warn("Cockpit GLB load fallback:", err));
@@ -532,9 +542,38 @@ class LrtSimulatorV7 {
   setCameraMode(mode) {
     if (!CAM_ORDER.includes(mode)) return;
     this.cameraMode = mode;
+    this.camYawOff = 0;
+    this.camPitchOff = 0;
     if (this.elCamLabel) this.elCamLabel.textContent = CAM_LABELS[mode];
+    document.querySelectorAll("#cam-popover .cam-opt[data-cam]").forEach((btn) => {
+      const active = btn.dataset.cam === mode;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-checked", String(active));
+    });
     this.syncCabOverlayVisibility();
     this.showToast(`視角：${CAM_LABELS[mode]}`, 1.2);
+  }
+
+  resetCameraLook(announce = true) {
+    this.camYawOff = 0;
+    this.camPitchOff = 0;
+    if (this.cameraMode === "side") this.sideDist = 31;
+    if (announce) this.showToast("視角已回正", 1.1);
+  }
+
+  adjustSideZoom(delta) {
+    if (this.cameraMode !== "side") {
+      this.setCameraMode("side");
+    }
+    this.sideDist = Math.max(14, Math.min(58, this.sideDist + delta));
+  }
+
+  setCamMenuOpen(open) {
+    const pop = document.getElementById("cam-popover");
+    const btn = document.getElementById("btn-cam-menu");
+    if (!pop || !btn) return;
+    pop.hidden = !open;
+    btn.setAttribute("aria-expanded", String(open));
   }
 
   cycleCameraMode() {
@@ -833,17 +872,100 @@ class LrtSimulatorV7 {
       this.jumpToStation(this.selectedStartIdx, true);
     });
 
-    // 右上系統列：倍速 / 視角 / 折疊乘客狀態
+    // 右上系統列：倍速 / 視角展開選單 / 折疊乘客狀態
     document.querySelectorAll("#speed-mul-group .seg-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         this.audio.playClick();
         this.setTimeScale(Number(btn.dataset.mul));
       });
     });
-    document.getElementById("btn-cam-cycle").addEventListener("click", () => {
-      this.audio.playClick();
-      this.cycleCameraMode();
+    const btnCamMenu = document.getElementById("btn-cam-menu");
+    const camPopover = document.getElementById("cam-popover");
+    if (btnCamMenu && camPopover) {
+      btnCamMenu.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.audio.playClick();
+        this.setCamMenuOpen(camPopover.hidden);
+      });
+      camPopover.querySelectorAll(".cam-opt[data-cam]").forEach((opt) => {
+        opt.addEventListener("click", () => {
+          this.audio.playClick();
+          this.setCameraMode(opt.dataset.cam);
+          this.setCamMenuOpen(false);
+        });
+      });
+      document.getElementById("btn-cam-reset")?.addEventListener("click", () => {
+        this.audio.playClick();
+        this.resetCameraLook(true);
+        this.setCamMenuOpen(false);
+      });
+      document.getElementById("btn-cam-zoom-in")?.addEventListener("click", () => {
+        this.audio.playClick();
+        this.adjustSideZoom(-6);
+      });
+      document.getElementById("btn-cam-zoom-out")?.addEventListener("click", () => {
+        this.audio.playClick();
+        this.adjustSideZoom(6);
+      });
+      document.addEventListener("pointerdown", (e) => {
+        if (!camPopover.hidden && !camPopover.contains(e.target) && !btnCamMenu.contains(e.target)) {
+          this.setCamMenuOpen(false);
+        }
+      });
+    }
+
+    // 3D 畫布自由拖曳轉頭 / 側視 360° 環繞 / 雙指捏合縮放 / 雙擊回正
+    const activePtrs = new Map();
+    let prevPinchDist = null;
+    this.glCanvas.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 && e.pointerType === "mouse") return;
+      this.setCamMenuOpen(false);
+      activePtrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      try { this.glCanvas.setPointerCapture(e.pointerId); } catch {}
+      this.glCanvas.classList.add("is-dragging");
+      if (activePtrs.size === 2) {
+        const [a, b] = Array.from(activePtrs.values());
+        prevPinchDist = Math.hypot(a.x - b.x, a.y - b.y);
+      }
     });
+    this.glCanvas.addEventListener("pointermove", (e) => {
+      if (!activePtrs.has(e.pointerId)) return;
+      const prev = activePtrs.get(e.pointerId);
+      const dx = e.clientX - prev.x;
+      const dy = e.clientY - prev.y;
+      activePtrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      if (activePtrs.size === 2 && this.cameraMode === "side") {
+        const [a, b] = Array.from(activePtrs.values());
+        const dist = Math.hypot(a.x - b.x, a.y - b.y);
+        if (prevPinchDist !== null) {
+          this.sideDist = Math.max(14, Math.min(58, this.sideDist - (dist - prevPinchDist) * 0.08));
+        }
+        prevPinchDist = dist;
+        return;
+      }
+
+      if (this.cameraMode === "side") {
+        this.camYawOff -= dx * 0.0065;
+        this.camPitchOff = Math.max(-0.22, Math.min(0.95, this.camPitchOff + dy * 0.005));
+      } else {
+        this.camYawOff = Math.max(-1.92, Math.min(1.92, this.camYawOff - dx * 0.005));
+        this.camPitchOff = Math.max(-0.44, Math.min(0.78, this.camPitchOff - dy * 0.0045));
+      }
+    });
+    const endCamDrag = (e) => {
+      activePtrs.delete(e.pointerId);
+      try { this.glCanvas.releasePointerCapture(e.pointerId); } catch {}
+      if (activePtrs.size < 2) prevPinchDist = null;
+      if (activePtrs.size === 0) this.glCanvas.classList.remove("is-dragging");
+    };
+    this.glCanvas.addEventListener("pointerup", endCamDrag);
+    this.glCanvas.addEventListener("pointercancel", endCamDrag);
+    this.glCanvas.addEventListener("dblclick", () => {
+      this.audio.playClick();
+      this.resetCameraLook(true);
+    });
+
     this.elComfortPill.addEventListener("click", () => {
       this.comfortManualOpen = !this.comfortManualOpen;
       this.syncComfortDrawer();
@@ -1002,6 +1124,13 @@ class LrtSimulatorV7 {
       else if (e.code === "KeyF") { e.preventDefault(); this.setDirection(1); }
       else if (e.code === "KeyB") { e.preventDefault(); this.setDirection(-1); }
       else if (e.code === "KeyC") { e.preventDefault(); this.cycleCameraMode(); }
+      else if (e.code === "KeyV") { e.preventDefault(); this.resetCameraLook(true); }
+      else if (e.code === "Escape") { this.setCamMenuOpen(false); }
+      else if (e.code === "Digit1") { this.setCameraMode("cockpit"); }
+      else if (e.code === "Digit2") { this.setCameraMode("front"); }
+      else if (e.code === "Digit3") { this.setCameraMode("side"); }
+      else if (e.code === "Digit4") { this.setCameraMode("back"); }
+      else if (e.code === "Digit5") { this.setCameraMode("cabin"); }
       else if (e.code === "Space") { e.preventDefault(); this.triggerBell(); }
       else if (e.code === "Enter" && !this.elBtnDoor.disabled && this.gameStarted && !this.dlgResult.open) {
         e.preventDefault();
@@ -1516,11 +1645,16 @@ class LrtSimulatorV7 {
     this.dlgResult.showModal();
   }
 
-  // ---------- 3D 渲染（5 明確視角）與 AR 號誌框 ----------
+  // ---------- 3D 渲染（5 明確視角 + 自由轉頭 / 360° 環繞縮放）與 AR 號誌框 ----------
   updateCameraAndRender(simDt) {
     const pose = this.getTrackPose(this.s);
     const eye = pose.pos.clone();
     const lookTarget = pose.pos.clone();
+
+    // 平滑插值自由視角偏移（避免拖曳與回正時生硬跳動）
+    const lerpK = Math.min(1, simDt * 12);
+    this.camYawCur += (this.camYawOff - this.camYawCur) * lerpK;
+    this.camPitchCur += (this.camPitchOff - this.camPitchCur) * lerpK;
 
     if (this.cameraMode === "cockpit" || this.cameraMode === "front") {
       eye.y += 2.15 + this.camShake;
@@ -1528,11 +1662,18 @@ class LrtSimulatorV7 {
       lookTarget.copy(ahead.pos);
       lookTarget.y += 1.65 + this.camPitch * 0.28;
     } else if (this.cameraMode === "side") {
-      // 斜上方側視整列 33.4m Blender 5 節 Citadis 305！
-      eye.copy(pose.pos).addScaledVector(pose.tangent, -28).addScaledVector(pose.right, 14);
-      eye.y += 13.5;
-      lookTarget.copy(pose.pos).addScaledVector(pose.tangent, -12);
-      lookTarget.y += 1.8;
+      // 360° 球面環繞整列 33.4m Blender 5 節 Citadis 305！
+      const center = pose.pos.clone().addScaledVector(pose.tangent, -12);
+      center.y += 1.8;
+      const baseAz = pose.yaw + Math.PI + 0.48 + this.camYawCur;
+      const elev = Math.max(0.08, Math.min(1.38, 0.42 + this.camPitchCur));
+      const horiz = this.sideDist * Math.cos(elev);
+      eye.set(
+        center.x - Math.sin(baseAz) * horiz,
+        center.y + this.sideDist * Math.sin(elev),
+        center.z - Math.cos(baseAz) * horiz
+      );
+      lookTarget.copy(center);
     } else if (this.cameraMode === "back") {
       eye.y += 2.3 + this.camShake;
       const behind = this.getTrackPose(Math.max(0, Math.min(TOTAL_LENGTH, this.s - 22 * this.routeDir)));
@@ -1543,6 +1684,27 @@ class LrtSimulatorV7 {
       eye.y += 2.02;
       lookTarget.copy(pose.pos).addScaledVector(pose.tangent, -8.5);
       lookTarget.y += 1.48;
+    }
+
+    // 非側視模式套用自由轉頭偏移（繞世界 Y 軸左右轉、繞局部右軸上下看）
+    if (this.cameraMode !== "side" && (Math.abs(this.camYawCur) > 0.0005 || Math.abs(this.camPitchCur) > 0.0005)) {
+      const dir = lookTarget.clone().sub(eye).normalize();
+      const upAxis = new THREE.Vector3(0, 1, 0);
+      dir.applyAxisAngle(upAxis, this.camYawCur);
+      const localRight = new THREE.Vector3().crossVectors(dir, upAxis).normalize();
+      dir.applyAxisAngle(localRight, this.camPitchCur);
+      lookTarget.copy(eye).addScaledVector(dir, 22);
+    }
+
+    // 更新固定於車頭的 3D 駕駛室錨點（不含轉頭偏移，轉頭時真實留在車頭！）
+    if (this.cabAnchor) {
+      const cabPos = pose.pos.clone();
+      cabPos.y += 2.15 + this.camShake;
+      const ahead = this.getTrackPose(Math.max(0, Math.min(TOTAL_LENGTH, this.s + 22 * this.routeDir)));
+      const cabLook = ahead.pos.clone();
+      cabLook.y += 1.65 + this.camPitch * 0.28;
+      this.cabAnchor.position.copy(cabPos);
+      this.cabAnchor.lookAt(cabLook);
     }
 
     this.camera.position.copy(eye);

@@ -71,8 +71,10 @@ export function createCityTraffic(scene, signals = []) {
       mesh: holder,
       kind,
       colorHex,
+      laneIdx: i % laneConfigs.length,
       offsetR: lane.offsetR + (kind === "scooter" ? (lane.offsetR > 0 ? 1.2 : -1.2) : 0),
       dir: lane.dir,
+      baseSpeedMs: lane.baseSpeed + (i % 3) * 0.8,
       speedMs: lane.baseSpeed + (i % 3) * 0.8,
       s: wrapS(i * 42),
     });
@@ -158,14 +160,48 @@ export function createCityTraffic(scene, signals = []) {
         t.mesh.rotation.x = pitch;
       }
 
-      // B. 更新環繞玩家的平行汽機車
+      // B. 更新環繞玩家的平行汽機車（含同車道跟車防撞物理，絕不疊車！）
       for (let idx = 0; idx < mainVehicles.length; idx++) {
         const v = mainVehicles[idx];
         if (idx >= activeMainCount) { v.mesh.visible = false; continue; }
+
+        // 檢查同車道正前方最近車輛的安全距離
+        let desiredSpeed = v.baseSpeedMs;
+        for (let j = 0; j < activeMainCount; j++) {
+          if (j === idx) continue;
+          const other = mainVehicles[j];
+          if (other.laneIdx !== v.laneIdx) continue;
+          const aheadDist = signedLoopDelta(v.s, other.s) * v.dir;
+          if (aheadDist > 0 && aheadDist < 18) {
+            if (aheadDist <= 8.2) {
+              desiredSpeed = 0;
+            } else {
+              const ratio = (aheadDist - 8.2) / 9.8;
+              desiredSpeed = Math.min(desiredSpeed, Math.min(other.speedMs, v.baseSpeedMs * ratio));
+            }
+          }
+        }
+        v.speedMs += (desiredSpeed - v.speedMs) * Math.min(1, dt * 6.0);
         v.s = wrapS(v.s + v.dir * v.speedMs * dt);
+
         let rel = signedLoopDelta(playerS, v.s);
-        if (rel > 420) v.s = wrapS(playerS - 400);
-        else if (rel < -420) v.s = wrapS(playerS + 400);
+        if (rel > 420 || rel < -420) {
+          // 重生到另一端時，自動避開同車道既有車輛至少 14m
+          let spawnS = wrapS(playerS + (rel > 420 ? -390 : 390));
+          for (let tries = 0; tries < 6; tries++) {
+            let blocked = false;
+            for (let j = 0; j < activeMainCount; j++) {
+              if (j === idx || mainVehicles[j].laneIdx !== v.laneIdx) continue;
+              if (Math.abs(signedLoopDelta(spawnS, mainVehicles[j].s)) < 14) {
+                blocked = true;
+                break;
+              }
+            }
+            if (!blocked) break;
+            spawnS = wrapS(spawnS - v.dir * 16);
+          }
+          v.s = spawnS;
+        }
         if (elevationAtS(v.s) > 0.35) {
           v.mesh.visible = false;
           continue;
@@ -180,7 +216,7 @@ export function createCityTraffic(scene, signals = []) {
         v.mesh.rotation.y = v.dir > 0 ? pose.yaw : pose.yaw + Math.PI;
       }
 
-      // C. 找出玩家附近 ±360m 內最近的 3 個平交道，驅動橫向雙向車流
+      // C. 找出玩家附近 ±360m 內最近的 3 個平交道，驅動橫向雙向車流（含紅燈依序排隊防撞！）
       const nearbySigs = [];
       for (const sig of signals) {
         const d = Math.abs(signedLoopDelta(playerS, sig.stopS));
@@ -210,15 +246,62 @@ export function createCityTraffic(scene, signals = []) {
         const distToStop = (cv.stopR - cv.offsetR) * cv.dir;
         const onTrack = cv.offsetR > -9.2 && cv.offsetR < 4.5;
         let desiredSpeed = cv.targetSpeedMs;
+
+        // 1. 號誌停止線判斷
         if (!crossGreen) {
           if (onTrack) desiredSpeed = cv.targetSpeedMs * 1.25;
           else if (distToStop > 0 && distToStop < 16) desiredSpeed = Math.max(0, (distToStop - 1.5) * 0.6);
           else if (distToStop >= -1.2 && distToStop <= 1.2) desiredSpeed = 0;
         }
-        cv.speedMs += (desiredSpeed - cv.speedMs) * Math.min(1, dt * 4.5);
-        cv.offsetR += cv.dir * cv.speedMs * dt;
-        if (cv.dir > 0 && cv.offsetR > 42) cv.offsetR = -42;
-        if (cv.dir < 0 && cv.offsetR < -42) cv.offsetR = 42;
+
+        // 2. 同路口、同車道前車防撞排隊判斷（最小安全間距 7.8 m，紅燈整齊排隊不合體！）
+        for (const other of crossPool) {
+          if (other === cv || other.slotIdx !== cv.slotIdx || other.dir !== cv.dir || !other.mesh.visible) continue;
+          const gap = (other.offsetR - cv.offsetR) * cv.dir;
+          if (gap > 0 && gap < 16.0) {
+            if (gap <= 7.8) {
+              desiredSpeed = 0;
+            } else {
+              const ratio = (gap - 7.8) / 8.2;
+              desiredSpeed = Math.min(desiredSpeed, Math.max(0, cv.targetSpeedMs * ratio));
+            }
+          }
+        }
+
+        cv.speedMs += (desiredSpeed - cv.speedMs) * Math.min(1, dt * 6.5);
+        const nextR = cv.offsetR + cv.dir * cv.speedMs * dt;
+
+        // 硬性防穿模夾限：確保絕對不侵入同車道前車 7.4m 範圍內
+        let clampedR = nextR;
+        for (const other of crossPool) {
+          if (other === cv || other.slotIdx !== cv.slotIdx || other.dir !== cv.dir || !other.mesh.visible) continue;
+          const gapNow = (other.offsetR - cv.offsetR) * cv.dir;
+          const gapNext = (other.offsetR - clampedR) * cv.dir;
+          if (gapNow > 0 && gapNext < 7.4) {
+            clampedR = other.offsetR - cv.dir * 7.4;
+            cv.speedMs = 0;
+          }
+        }
+        cv.offsetR = clampedR;
+
+        // 循環重生到入口端時，確保入口處沒有同車道車輛才放行（避免重生疊車）
+        if (cv.dir > 0 && cv.offsetR > 42) {
+          let minOther = Infinity;
+          for (const other of crossPool) {
+            if (other !== cv && other.slotIdx === cv.slotIdx && other.dir === cv.dir) {
+              if (other.offsetR < minOther) minOther = other.offsetR;
+            }
+          }
+          cv.offsetR = Math.min(-42, minOther - 10.5);
+        } else if (cv.dir < 0 && cv.offsetR < -42) {
+          let maxOther = -Infinity;
+          for (const other of crossPool) {
+            if (other !== cv && other.slotIdx === cv.slotIdx && other.dir === cv.dir) {
+              if (other.offsetR > maxOther) maxOther = other.offsetR;
+            }
+          }
+          cv.offsetR = Math.max(42, maxOther + 10.5);
+        }
 
         cv.mesh.position.set(
           pose.pos.x + pose.tangent.x * cv.sOff + pose.right.x * cv.offsetR,

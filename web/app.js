@@ -851,6 +851,11 @@ class LrtSimulatorV7 {
       this.elRoute.textContent = `${cur.id} ${cur.name} → ${tgt.id} ${tgt.name}`;
     }
     if (this.elStopPanelTitle) this.elStopPanelTitle.textContent = `${tgt.id} ${tgt.name} 停車尺`;
+    const btnDir = document.getElementById("btn-quick-dir");
+    if (btnDir) {
+      btnDir.textContent = this.routeDir === 1 ? "↻ 順行" : "↺ 逆行";
+      btnDir.classList.toggle("is-ccw", this.routeDir === -1);
+    }
   }
 
   // ---------- 事件綁定 ----------
@@ -883,7 +888,40 @@ class LrtSimulatorV7 {
       btn.addEventListener("click", () => {
         this.audio.playClick();
         this.setTimeScale(Number(btn.dataset.mul));
+        btn.blur();
       });
+    });
+
+    // 左上快捷列：◀ 上站 / 📍 選站 / 下站 ▶ / ↻ 順逆行
+    document.getElementById("btn-quick-prev")?.addEventListener("click", (e) => {
+      const prevIdx = (this.currentStationIdx - this.routeDir + STATIONS.length) % STATIONS.length;
+      this.jumpToStation(prevIdx, true);
+      e.currentTarget.blur();
+    });
+    document.getElementById("btn-quick-pick")?.addEventListener("click", (e) => {
+      this.audio.playClick();
+      this.dlgStation.showModal();
+      e.currentTarget.blur();
+    });
+    document.getElementById("btn-quick-next")?.addEventListener("click", (e) => {
+      this.skipToNextStation();
+      e.currentTarget.blur();
+    });
+    document.getElementById("btn-quick-dir")?.addEventListener("click", (e) => {
+      this.routeDir = this.routeDir === 1 ? -1 : 1;
+      this.audio.playBell();
+      this.jumpToStation(this.currentStationIdx, false);
+      const cur = STATIONS[this.currentStationIdx];
+      const tgt = STATIONS[this.targetStationIdx];
+      this.showToast(`已切換為${this.routeDir === 1 ? "順行" : "逆行"}：${cur.id} ${cur.name} → ${tgt.id} ${tgt.name}`, 2.4);
+      e.currentTarget.blur();
+    });
+
+    // 關閉設定彈窗時自動清除焦點，避免 Space 鳴鈴誤觸重開設定！
+    this.dlgSettings?.addEventListener("close", () => {
+      if (document.activeElement && typeof document.activeElement.blur === "function") {
+        document.activeElement.blur();
+      }
     });
     const btnCamMenu = document.getElementById("btn-cam-menu");
     const camPopover = document.getElementById("cam-popover");
@@ -1720,7 +1758,7 @@ class LrtSimulatorV7 {
     }
 
     this.world.update(simDt, this.s);
-    this.heroStations.update(simDt, this.s, this.boardingStationIdx);
+    this.heroStations.update(simDt, performance.now() * 0.001, this.s, this.doorOpened);
     this.traffic.update(simDt, this.s, this.routeDir);
 
     if (this.qualityLevel === "high" && this.composer) {
@@ -1755,32 +1793,38 @@ class LrtSimulatorV7 {
       ctx.restore();
     }
 
-    // 前方我方方向 3D 號誌 AR 框（重用 _tmpProj 零每幀分配！）
+    // 前方我方方向 3D 號誌 AR 框（防呆處理：改用真實軌道座標投影，絕不因缺少 signalMeshes 崩潰！）
     const nextSig = this.getNextSignal();
     const safeBottomY = h - 108;
     if (nextSig) {
-      const dist = (this.getSignalStopS(nextSig) - this.s) * this.routeDir;
+      const stopS = this.getSignalStopS(nextSig);
+      const dist = signedLoopDelta(this.s, stopS) * this.routeDir;
       if (dist > 1.5 && dist < 115) {
-        const sigItem = this.world.signalMeshes.find((m) => m.sig === nextSig && m.dir === this.routeDir);
+        const sigItem = (this.world.signalMeshes || []).find((m) => m.sig === nextSig && m.dir === this.routeDir);
         if (sigItem) {
           this._tmpProj.copy(sigItem.worldHeadPos).project(this.camera);
-          if (this._tmpProj.z <= 1) {
-            const sx = (this._tmpProj.x * 0.5 + 0.5) * w;
-            const sy = (-this._tmpProj.y * 0.5 + 0.5) * h;
-            if (sx > 24 && sx < w - 24 && sy > 24 && sy < safeBottomY) {
-              const boxR = Math.max(16, Math.min(36, 1150 / Math.max(16, dist)));
-              const isStop = nextSig.state === "stop_bar" || nextSig.state === "confirm_flash";
-              const col = isStop ? "#ff5b61" : (nextSig.state === "prepare_solid" ? "#f4b429" : "#34d06f");
-              ctx.strokeStyle = col;
-              ctx.lineWidth = 2.2;
-              ctx.strokeRect(sx - boxR * 0.72, sy - boxR, boxR * 1.44, boxR * 2);
-              ctx.fillStyle = "rgba(10,16,22,0.82)";
-              ctx.fillRect(sx - 42, sy - boxR - 20, 84, 17);
-              ctx.fillStyle = col;
-              ctx.font = "700 10.5px 'Noto Sans TC', sans-serif";
-              ctx.textAlign = "center";
-              ctx.fillText(`${nextSig.name} ${dist.toFixed(0)}m`, sx, sy - boxR - 8);
-            }
+        } else {
+          const sp = this.getTrackPose(stopS);
+          this._tmpProj.copy(sp.pos).addScaledVector(sp.right, 2.2);
+          this._tmpProj.y += 3.6;
+          this._tmpProj.project(this.camera);
+        }
+        if (this._tmpProj.z <= 1) {
+          const sx = (this._tmpProj.x * 0.5 + 0.5) * w;
+          const sy = (-this._tmpProj.y * 0.5 + 0.5) * h;
+          if (sx > 24 && sx < w - 24 && sy > 24 && sy < safeBottomY) {
+            const boxR = Math.max(16, Math.min(36, 1150 / Math.max(16, dist)));
+            const isStop = nextSig.state === "stop_bar" || nextSig.state === "confirm_flash";
+            const col = isStop ? "#ff5b61" : (nextSig.state === "prepare_solid" ? "#f4b429" : "#34d06f");
+            ctx.strokeStyle = col;
+            ctx.lineWidth = 2.2;
+            ctx.strokeRect(sx - boxR * 0.72, sy - boxR, boxR * 1.44, boxR * 2);
+            ctx.fillStyle = "rgba(10,16,22,0.82)";
+            ctx.fillRect(sx - 46, sy - boxR - 20, 92, 17);
+            ctx.fillStyle = col;
+            ctx.font = "700 10.5px 'Noto Sans TC', sans-serif";
+            ctx.textAlign = "center";
+            ctx.fillText(`${nextSig.name} ${dist.toFixed(0)}m`, sx, sy - boxR - 8);
           }
         }
       }
@@ -1953,22 +1997,26 @@ class LrtSimulatorV7 {
   }
 
   loop(ts) {
-    const realDt = Math.min(0.05, Math.max(0.001, (ts - this.lastTs) / 1000));
-    this.lastTs = ts;
-    const simDt = realDt * this.timeScale;
-
-    // 子步長積分（最高 3x 時仍維持穩定物理）
-    const subSteps = Math.max(1, Math.ceil(simDt / 0.025));
-    const stepDt = simDt / subSteps;
-    for (let i = 0; i < subSteps; i++) {
-      this.updateSignals(stepDt);
-      this.updateHazard(stepDt);
-      this.stepPhysics(stepDt);
-    }
-
-    this.updateCameraAndRender(simDt);
-    this.updateHud(realDt);
     requestAnimationFrame((t) => this.loop(t));
+    try {
+      const realDt = Math.min(0.05, Math.max(0.001, (ts - this.lastTs) / 1000));
+      this.lastTs = ts;
+      const simDt = realDt * this.timeScale;
+
+      // 子步長積分（最高 3x 時仍維持穩定物理）
+      const subSteps = Math.max(1, Math.ceil(simDt / 0.025));
+      const stepDt = simDt / subSteps;
+      for (let i = 0; i < subSteps; i++) {
+        this.updateSignals(stepDt);
+        this.updateHazard(stepDt);
+        this.stepPhysics(stepDt);
+      }
+
+      this.updateCameraAndRender(simDt);
+      this.updateHud(realDt);
+    } catch (err) {
+      console.error("[LRT Loop Error]", err);
+    }
   }
 }
 

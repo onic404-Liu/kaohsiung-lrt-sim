@@ -44,11 +44,18 @@
     <!-- 超速／危險紅框泛紅暈映 -->
     <div id="danger-vignette" class="danger-vignette" aria-hidden="true"></div>
 
-    <!-- ① 左上角：整合式路線與路口號誌卡 -->
+    <!-- ① 左上角：整合式路線、快速切站／順逆列與路口號誌卡 -->
     <div class="hud-tl">
       <div class="glass-pill route-pill" aria-live="polite">
         <span class="badge-lrt">LRT</span>
-        <strong id="hud-route">C3 前鎮之星 → C5 夢時代</strong>
+        <strong id="hud-route">C1 籬仔內 → C2 凱旋瑞田</strong>
+      </div>
+
+      <div class="quick-nav-row" role="group" aria-label="快速切換站點與順逆行">
+        <button id="btn-quick-prev" type="button" class="glass-mini-btn" title="跳至上一站">◀ 上站</button>
+        <button id="btn-quick-pick" type="button" class="glass-mini-btn" title="選擇 38 站任意起點">📍 選站</button>
+        <button id="btn-quick-next" type="button" class="glass-mini-btn" title="跳至下一站">下站 ▶</button>
+        <button id="btn-quick-dir" type="button" class="glass-mini-btn is-dir" title="一鍵切換順行／逆行">↻ 順行</button>
       </div>
 
       <aside id="signal-repeater" class="glass-card signal-mini" aria-label="前方輕軌號誌與下站距離">
@@ -106,13 +113,7 @@
         <span id="hud-score-wrap">評分 <strong id="hud-score">1000</strong></span>
       </button>
 
-      <!-- 浮動扣分／加分提示（如 -10 超速、+10 鳴鈴） -->
-      <div id="score-delta-pop" class="score-delta-pop" role="status" aria-live="polite" hidden></div>
-
-      <!-- 可選即時效能監視（FPS / Draw Calls，於設定開關） -->
-      <div id="perf-pill" class="glass-pill perf-pill" aria-live="off" hidden>60 FPS · 0 calls</div>
-
-      <!-- 高雄輕軌環狀線即時小地圖（點擊切換全環線 / 跟隨放大） -->
+      <!-- 高雄輕軌環狀線即時小地圖（固定於上方，不被下方警告推擠跳動！） -->
       <aside id="minimap-card" class="glass-card minimap-card" aria-label="高雄輕軌環狀線即時小地圖">
         <div class="minimap-head">
           <span>環狀線地圖</span>
@@ -121,7 +122,13 @@
         <canvas id="minimap-canvas" class="minimap-canvas" title="點擊切換全環線總覽／局部跟隨"></canvas>
       </aside>
 
-      <!-- 僅於急煞／超速／過彎過快或點擊時展開的迷你車廂晃動卡 -->
+      <!-- 浮動扣分／加分提示（置於地圖下方，不推擠上方固定資訊！） -->
+      <div id="score-delta-pop" class="score-delta-pop" role="status" aria-live="polite" hidden></div>
+
+      <!-- 可選即時效能監視（FPS / Draw Calls，於設定開關） -->
+      <div id="perf-pill" class="glass-pill perf-pill" aria-live="off" hidden>60 FPS · 0 calls</div>
+
+      <!-- 僅於急煞／超速／過彎過快或點擊時展開的迷你車廂晃動卡（置於地圖下方） -->
       <aside id="comfort-drawer" class="glass-card comfort-drawer" aria-label="車廂乘客晃動狀態" hidden>
         <div class="comfort-head">
           <span>車廂晃動監測</span>

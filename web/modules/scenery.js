@@ -1,12 +1,13 @@
-// 高雄輕軌 22.95 km 真實 OpenStreetMap 街景引擎（1,000 m 動態串流分塊）
-// - 軌道：雙軌草皮帶、4 條真實鋼軌、C10–C12 愛河灣高架橋與橋墩
-// - 街景：動態載入 web/data/chunks/c00.json ~ c22.json，依真實 OSM 多邊形輪廓擠出建築、鋪設真實道路與公園
-// - 水域：載入 web/data/osm_water.json 繪製愛河與高雄港水體
-// - 效能：每塊將同材質建築與道路合併為單一 BufferGeometry，僅顯示列車前後 ±1 塊（~2km），穩定 60 FPS！
+// 高雄輕軌 22.95 km 真實 OpenStreetMap 全線升級街景引擎（1,000 m 動態串流分塊）
+// - 地表：NLSC PHOTO2 四層超高清空照衛星地表（腳下 z=20 13cm 級 ~ 遠景 z=14）
+// - 軌道：雙軌草皮帶、4 條真實鋼軌、全線連續 3D 雙軌混凝土枕木(InstancedMesh)、水泥路緣石、C10–C12 高架橋
+// - 林蔭與照明：Blender 大王椰子樹＋雨豆樹喬木＋軌道灌木綠籬＋全線雙排現代路燈(InstancedMesh)
+// - 路口：63 處真實 OSM 平交道實體五態白燈號誌柱（即時亮滅）＋黃色網狀禁停區＋白色停止線
+// - 建築：真實 OSM 多邊形擠出＋針對 OSM 漏畫區段自動補齊高雄透天／商辦大樓（避開既有建築、高架與水域）
 
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { TOTAL_LENGTH, getPoseAtS, elevationAtS, wrapS } from "./route_top10.js";
+import { TOTAL_LENGTH, getPoseAtS, elevationAtS, wrapS, signedLoopDelta } from "./route_top10.js";
 import {
   makeGrassTrackTexture,
   makeBuildingFacadeTextures,
@@ -17,6 +18,17 @@ import { createNlscGroundSystem } from "./nlsc_tiles.js";
 
 const CHUNK_SIZE = 1000.0;
 const NUM_CHUNKS = Math.ceil(TOTAL_LENGTH / CHUNK_SIZE);
+
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
 
 function buildRibbonGeometry(sStart, sEnd, stepM, leftOff, rightOff, yOffFn) {
   const count = Math.max(2, Math.floor((sEnd - sStart) / stepM) + 1);
@@ -65,7 +77,6 @@ function buildRibbonGeometry(sStart, sEnd, stepM, leftOff, rightOff, yOffFn) {
   return geo;
 }
 
-// 將 OSM 折線 [x0, z0, x1, z1, ...] 轉成平面道路帶狀幾何
 function buildRoadStripGeo(flatCoords, width, y = 0.025) {
   const n = Math.floor(flatCoords.length / 2);
   if (n < 2) return null;
@@ -119,7 +130,6 @@ function buildRoadStripGeo(flatCoords, width, y = 0.025) {
   return g;
 }
 
-// 將 OSM 平面多邊形 [x0, z0, ...] 轉成 THREE.Shape（shapeY = -z，rotateX(-PI/2) 後落回 (x, 0, z)！）
 function flatToShape(flat) {
   const n = Math.floor(flat.length / 2);
   if (n < 3) return null;
@@ -132,7 +142,6 @@ function flatToShape(flat) {
   return shape;
 }
 
-// 安全的 BufferGeometry 合併（統一轉非索引並只保留 position/normal/uv）
 function safeMerge(geos) {
   const clean = [];
   for (const g of geos) {
@@ -154,11 +163,11 @@ function safeMerge(geos) {
   return merged;
 }
 
-export function buildModularWorld(scene) {
+export function buildModularWorld(scene, signals = []) {
   const worldRoot = new THREE.Group();
   scene.add(worldRoot);
 
-  // 1. 覆蓋整個高雄市區的基礎地面（遠方備底）＋ 內政部國土測繪中心 NLSC PHOTO2 高解析空照衛星圖地表！
+  // 1. 覆蓋整個高雄市區的基礎地面 ＋ 內政部國土測繪中心 NLSC PHOTO2 超高清空照地表
   const baseGround = new THREE.Mesh(
     new THREE.PlaneGeometry(16000, 16000),
     new THREE.MeshLambertMaterial({ color: 0xaab2aa })
@@ -170,15 +179,27 @@ export function buildModularWorld(scene) {
 
   const nlscGround = createNlscGroundSystem(worldRoot, { layer: "PHOTO2" });
 
-  // 共用材質庫
+  // 共用幾何與材質
   const grassTex = makeGrassTrackTexture();
   grassTex.repeat.set(1, 1);
   const matGrass = new THREE.MeshLambertMaterial({ map: grassTex });
   const matRail = new THREE.MeshStandardMaterial({ color: 0x586670, roughness: 0.35, metalness: 0.72 });
+  const matCurb = new THREE.MeshLambertMaterial({ color: 0xd0d5d8 });
+  const matSleeper = new THREE.MeshStandardMaterial({ color: 0x5a5e60, roughness: 0.9 });
   const matRoad = new THREE.MeshLambertMaterial({ color: 0x4f565e, transparent: true, opacity: 0.22, depthWrite: false });
   const matPark = new THREE.MeshLambertMaterial({ color: 0x679455, transparent: true, opacity: 0.18, depthWrite: false });
   const matViaduct = new THREE.MeshLambertMaterial({ color: 0xbac2c7 });
   const matPillar = new THREE.MeshLambertMaterial({ color: 0x9fa8ae });
+  const matLampPole = new THREE.MeshStandardMaterial({ color: 0x3b4650, roughness: 0.38, metalness: 0.65 });
+  const matLampHead = new THREE.MeshBasicMaterial({ color: 0xfff3c4 });
+  const matYellowHatch = new THREE.MeshBasicMaterial({ color: 0xf4c41c, transparent: true, opacity: 0.52 });
+  const matStopWhite = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const matSigPost = new THREE.MeshStandardMaterial({ color: 0x262f38, roughness: 0.45, metalness: 0.5 });
+  const matSigYellowBand = new THREE.MeshLambertMaterial({ color: 0xf4c41c });
+
+  const geoSleeper = new THREE.BoxGeometry(2.05, 0.055, 0.22);
+  const geoLampPole = new THREE.CylinderGeometry(0.065, 0.10, 6.2, 7);
+  const geoLampHead = new THREE.BoxGeometry(0.75, 0.14, 0.26);
 
   const facades = makeBuildingFacadeTextures();
   for (const ft of Object.values(facades)) {
@@ -189,7 +210,7 @@ export function buildModularWorld(scene) {
   const matBuildingStyles = [
     new THREE.MeshLambertMaterial({ map: facades.residential, color: 0xf4f0e8 }), // 0 米白住宅
     new THREE.MeshLambertMaterial({ map: facades.shophouse, color: 0xe6e8ea }),   // 1 淺灰透天騎樓
-    new THREE.MeshLambertMaterial({ map: facades.brick, color: 0xd99b82 }),       // 2 駁二暖磚紅倉庫
+    new THREE.MeshLambertMaterial({ map: facades.brick, color: 0xd99b82 }),       // 2 暖磚紅倉庫
     new THREE.MeshLambertMaterial({ map: facades.commercial, color: 0xc2d8ea }),  // 3 藍灰玻璃帷幕
     new THREE.MeshLambertMaterial({ map: facades.residential, color: 0xebe0cc }), // 4 淺杏大樓
   ];
@@ -203,11 +224,20 @@ export function buildModularWorld(scene) {
     bumpMap: waterBump,
     bumpScale: 0.08,
   });
+  let waterBoxes = [];
   fetch("./data/osm_water.json")
     .then((r) => r.json())
     .then((wdata) => {
       const geos = [];
       for (const flat of wdata.polys || []) {
+        let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+        for (let i = 0; i < flat.length; i += 2) {
+          if (flat[i] < minX) minX = flat[i];
+          if (flat[i] > maxX) maxX = flat[i];
+          if (flat[i + 1] < minZ) minZ = flat[i + 1];
+          if (flat[i + 1] > maxZ) maxZ = flat[i + 1];
+        }
+        waterBoxes.push([minX - 18, maxX + 18, minZ - 18, maxZ + 18]);
         const sh = flatToShape(flat);
         if (!sh) continue;
         const g = new THREE.ShapeGeometry(sh);
@@ -225,15 +255,93 @@ export function buildModularWorld(scene) {
     })
     .catch((err) => console.warn("OSM water load failed:", err));
 
-  // 非同步載入 Blender 行道樹原型（點綴真實道路與草皮旁）
+  function isNearWater(x, z) {
+    for (const [x0, x1, z0, z1] of waterBoxes) {
+      if (x >= x0 && x <= x1 && z >= z0 && z <= z1) return true;
+    }
+    return false;
+  }
+
   let foliageKit = null;
   loadFoliageKit()
     .then((kit) => { foliageKit = kit; })
     .catch(() => {});
 
-  // 3. 23 個 1,000 m 動態串流分塊（軌道＋真實 OSM 建築＋真實道路＋公園）
+  // 供 app.js 即時驅動 63 處實體輕軌五態白燈號誌柱！
+  const signalMeshes = [];
+
+  function buildCrossingPropsForChunk(chIdx, group) {
+    const s0 = chIdx * CHUNK_SIZE;
+    const s1 = Math.min(TOTAL_LENGTH, (chIdx + 1) * CHUNK_SIZE);
+    for (const sig of signals) {
+      if (sig.stopS < s0 || sig.stopS >= s1) continue;
+      if (elevationAtS(sig.stopS) > 0.35) continue;
+
+      const midS = wrapS(sig.stopS + 14);
+      const poseMid = getPoseAtS(midS);
+
+      // 路口黃色網狀禁停區
+      const hatch = new THREE.Mesh(new THREE.PlaneGeometry(8.6, 15.0), matYellowHatch);
+      hatch.rotation.x = -Math.PI / 2;
+      hatch.rotation.z = -poseMid.yaw;
+      hatch.position.set(poseMid.pos.x + poseMid.right.x * -2.65, poseMid.pos.y + 0.065, poseMid.pos.z + poseMid.right.z * -2.65);
+      group.add(hatch);
+
+      // 順行與逆行各建一座實體輕軌五態白燈號誌柱＋白色停止線
+      for (const dir of [1, -1]) {
+        const stopS = dir === 1 ? sig.stopS : sig.sEnd;
+        const sp = getPoseAtS(stopS);
+        const trackOff = dir === 1 ? 0 : -5.35;
+        const postSide = dir === 1 ? 2.15 : -7.45;
+
+        const stopLine = new THREE.Mesh(new THREE.PlaneGeometry(2.3, 0.45), matStopWhite);
+        stopLine.rotation.x = -Math.PI / 2;
+        stopLine.rotation.z = -sp.yaw;
+        stopLine.position.set(sp.pos.x + sp.right.x * trackOff, sp.pos.y + 0.075, sp.pos.z + sp.right.z * trackOff);
+        group.add(stopLine);
+
+        const poleGroup = new THREE.Group();
+        poleGroup.position.set(sp.pos.x + sp.right.x * postSide, sp.pos.y, sp.pos.z + sp.right.z * postSide);
+        poleGroup.rotation.y = dir === 1 ? sp.yaw : sp.yaw + Math.PI;
+
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, 3.8, 8), matSigPost);
+        pole.position.y = 1.9;
+        poleGroup.add(pole);
+
+        const band = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, 0.7, 8), matSigYellowBand);
+        band.position.y = 1.1;
+        poleGroup.add(band);
+
+        const housing = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.84, 0.24), matSigPost);
+        housing.position.set(0, 3.55, 0);
+        poleGroup.add(housing);
+
+        const matHor = new THREE.MeshBasicMaterial({ color: 0xffffff });
+        const matVer = new THREE.MeshBasicMaterial({ color: 0x20252a });
+        const matTri = new THREE.MeshBasicMaterial({ color: 0x20252a });
+
+        const barHor = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.07, 0.04), matHor);
+        barHor.position.set(0, 3.42, 0.13);
+        const barVer = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.30, 0.04), matVer);
+        barVer.position.set(0, 3.42, 0.135);
+        const triDot = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.14, 0.04), matTri);
+        triDot.position.set(0, 3.76, 0.13);
+        poleGroup.add(barHor, barVer, triDot);
+
+        group.add(poleGroup);
+
+        const worldHeadPos = new THREE.Vector3(
+          poleGroup.position.x,
+          poleGroup.position.y + 3.55,
+          poleGroup.position.z
+        );
+        signalMeshes.push({ sig, dir, matHor, matVer, matTri, worldHeadPos });
+      }
+    }
+  }
+
   const chunkStates = Array.from({ length: NUM_CHUNKS }, () => ({
-    status: "idle", // idle | loading | ready
+    status: "idle",
     group: null,
     treesAdded: false,
   }));
@@ -243,26 +351,84 @@ export function buildModularWorld(scene) {
     const s0 = chIdx * CHUNK_SIZE;
     const s1 = Math.min(TOTAL_LENGTH, (chIdx + 1) * CHUNK_SIZE + 5);
 
-    // 雙軌草皮軌道帶（-6.8m ~ +1.5m）
+    // 1. 雙軌草皮軌道帶（-6.8m ~ +1.5m）
     const grassGeo = buildRibbonGeometry(s0, s1, 5.0, -6.8, 1.5, 0.05);
     const grassMesh = new THREE.Mesh(grassGeo, matGrass);
     grassMesh.receiveShadow = true;
     g.add(grassMesh);
 
-    // 4 條鋼軌合併為 1 個 Mesh（極致省 Draw Call）
+    // 2. 兩側立體淺灰水泥路緣石（區隔軌道草皮與空照柏油路，合併為 1 個 Mesh！）
+    const curbGeos = [
+      buildRibbonGeometry(s0, s1, 5.0, -7.12, -6.78, 0.14),
+      buildRibbonGeometry(s0, s1, 5.0, 1.48, 1.82, 0.14),
+    ];
+    const mergedCurbs = safeMerge(curbGeos);
+    curbGeos.forEach((cg) => cg.dispose());
+    if (mergedCurbs) g.add(new THREE.Mesh(mergedCurbs, matCurb));
+
+    // 3. 4 條真實鋼軌合併為 1 個 Mesh
     const railOffsets = [-0.72, 0.72, -5.35 - 0.72, -5.35 + 0.72];
     const railGeos = railOffsets.map((rOff) => buildRibbonGeometry(s0, s1, 5.0, rOff - 0.05, rOff + 0.05, 0.12));
     const mergedRails = safeMerge(railGeos);
     railGeos.forEach((rg) => rg.dispose());
     if (mergedRails) g.add(new THREE.Mesh(mergedRails, matRail));
 
-    // 若此區段包含愛河灣高架橋（elevation > 0.3m），自動補上混凝土高架橋箱梁與橋墩！
+    // 4. 全線連續 3D 雙軌混凝土枕木（每 1.6m 一根，單一 InstancedMesh 僅 1 Draw Call！）
+    const dummy = new THREE.Object3D();
+    const slMats = [];
+    for (let s = s0; s < s1; s += 1.6) {
+      const pose = getPoseAtS(s);
+      for (const tx of [0, -5.35]) {
+        dummy.position.set(pose.pos.x + pose.right.x * tx, pose.pos.y + 0.072, pose.pos.z + pose.right.z * tx);
+        dummy.rotation.set(0, pose.yaw, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        slMats.push(dummy.matrix.clone());
+      }
+    }
+    if (slMats.length) {
+      const slInst = new THREE.InstancedMesh(geoSleeper, matSleeper, slMats.length);
+      slInst.receiveShadow = true;
+      for (let i = 0; i < slMats.length; i++) slInst.setMatrixAt(i, slMats[i]);
+      slInst.instanceMatrix.needsUpdate = true;
+      g.add(slInst);
+    }
+
+    // 5. 全線雙排現代造型路燈（每 36m 一對，2 個 InstancedMesh 僅 2 Draw Calls！）
+    const poleMats = [];
+    const headMats = [];
+    for (let s = s0 + 14; s < s1; s += 36) {
+      if (elevationAtS(s) > 0.35) continue;
+      const pose = getPoseAtS(s);
+      for (const lx of [-8.0, 3.2]) {
+        dummy.position.set(pose.pos.x + pose.right.x * lx, pose.pos.y + 3.1, pose.pos.z + pose.right.z * lx);
+        dummy.rotation.set(0, pose.yaw, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        poleMats.push(dummy.matrix.clone());
+
+        const hOff = lx > 0 ? lx - 0.65 : lx + 0.65;
+        dummy.position.set(pose.pos.x + pose.right.x * hOff, pose.pos.y + 6.1, pose.pos.z + pose.right.z * hOff);
+        dummy.updateMatrix();
+        headMats.push(dummy.matrix.clone());
+      }
+    }
+    if (poleMats.length) {
+      const pInst = new THREE.InstancedMesh(geoLampPole, matLampPole, poleMats.length);
+      const hInst = new THREE.InstancedMesh(geoLampHead, matLampHead, headMats.length);
+      for (let i = 0; i < poleMats.length; i++) {
+        pInst.setMatrixAt(i, poleMats[i]);
+        hInst.setMatrixAt(i, headMats[i]);
+      }
+      pInst.instanceMatrix.needsUpdate = true;
+      hInst.instanceMatrix.needsUpdate = true;
+      g.add(pInst, hInst);
+    }
+
+    // 6. 高架橋箱梁與橋墩（C10–C12 愛河灣段）
     let hasBridge = false;
     for (let s = s0; s <= s1; s += 20) {
-      if (elevationAtS(s) > 0.3) {
-        hasBridge = true;
-        break;
-      }
+      if (elevationAtS(s) > 0.3) { hasBridge = true; break; }
     }
     if (hasBridge) {
       const deckGeo = buildRibbonGeometry(s0, s1, 5.0, -7.2, 1.9, (s) => (elevationAtS(s) > 0.2 ? -0.35 : -1.2));
@@ -282,33 +448,70 @@ export function buildModularWorld(scene) {
       if (mergedPillars) g.add(new THREE.Mesh(mergedPillars, matPillar));
     }
 
+    // 7. 該區段所有真實 OSM 平交道實體五態白燈號誌柱＋網狀線＋停止線
+    buildCrossingPropsForChunk(chIdx, g);
+
     return g;
   }
 
-  function addChunkTrees(chIdx, group) {
-    if (!foliageKit || !foliageKit.Tree_Subtropical) return;
+  function addChunkFoliage(chIdx, group) {
+    if (!foliageKit) return;
     const s0 = chIdx * CHUNK_SIZE;
     const s1 = Math.min(TOTAL_LENGTH, (chIdx + 1) * CHUNK_SIZE);
-    const mats = [];
+    const rand = mulberry32(chIdx * 7919 + 101);
     const dummy = new THREE.Object3D();
-    for (let s = s0 + 18; s < s1; s += 38) {
-      if (elevationAtS(s) > 0.4) continue;
+
+    const treeMats = [];
+    const palmMats = [];
+    const shrubMats = [];
+
+    // 避開平交道 ±18m 不種樹或灌木
+    const nearCrossing = (s) => signals.some((sig) => Math.abs(signedLoopDelta(s, sig.stopS + 14)) < 20);
+
+    for (let s = s0 + 12; s < s1; s += 24) {
+      if (elevationAtS(s) > 0.4 || nearCrossing(s)) continue;
       const pose = getPoseAtS(s);
-      for (const side of [-8.8, 3.6]) {
-        dummy.position.set(
-          pose.pos.x + pose.right.x * side,
-          pose.pos.y,
-          pose.pos.z + pose.right.z * side
-        );
-        dummy.rotation.set(0, ((s * 13 + side * 7) % 628) * 0.01, 0);
-        const sc = 0.85 + ((s * 7) % 35) * 0.01;
+      for (const side of [-8.8, 3.8]) {
+        const px = pose.pos.x + pose.right.x * side;
+        const pz = pose.pos.z + pose.right.z * side;
+        if (isNearWater(px, pz)) continue;
+        dummy.position.set(px, pose.pos.y, pz);
+        dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+        const sc = 0.82 + rand() * 0.36;
         dummy.scale.setScalar(sc);
         dummy.updateMatrix();
-        mats.push(dummy.matrix.clone());
+        if (foliageKit.Tree_RoyalPalm && rand() < 0.32) {
+          palmMats.push(dummy.matrix.clone());
+        } else if (foliageKit.Tree_Subtropical) {
+          treeMats.push(dummy.matrix.clone());
+        }
       }
     }
-    if (mats.length) {
-      group.add(buildInstancedFromPrototype(foliageKit.Tree_Subtropical, mats, { castShadow: true, receiveShadow: true }));
+
+    // 軌道旁點綴矮灌木花台（每 16m 一叢，不投射陰影超省效能！）
+    if (foliageKit.Shrub_Planter) {
+      for (let s = s0 + 8; s < s1; s += 16) {
+        if (elevationAtS(s) > 0.4 || nearCrossing(s)) continue;
+        const pose = getPoseAtS(s);
+        for (const side of [-7.5, 2.35]) {
+          if (rand() < 0.35) continue;
+          dummy.position.set(pose.pos.x + pose.right.x * side, pose.pos.y, pose.pos.z + pose.right.z * side);
+          dummy.rotation.set(0, pose.yaw + (rand() - 0.5) * 0.4, 0);
+          dummy.scale.set(0.85, 0.75 + rand() * 0.3, 0.9);
+          dummy.updateMatrix();
+          shrubMats.push(dummy.matrix.clone());
+        }
+      }
+    }
+
+    if (treeMats.length && foliageKit.Tree_Subtropical) {
+      group.add(buildInstancedFromPrototype(foliageKit.Tree_Subtropical, treeMats, { castShadow: true, receiveShadow: true }));
+    }
+    if (palmMats.length && foliageKit.Tree_RoyalPalm) {
+      group.add(buildInstancedFromPrototype(foliageKit.Tree_RoyalPalm, palmMats, { castShadow: true, receiveShadow: true }));
+    }
+    if (shrubMats.length && foliageKit.Shrub_Planter) {
+      group.add(buildInstancedFromPrototype(foliageKit.Shrub_Planter, shrubMats, { castShadow: false, receiveShadow: true }));
     }
   }
 
@@ -317,7 +520,6 @@ export function buildModularWorld(scene) {
     if (st.status !== "idle") return;
     st.status = "loading";
 
-    // 先同步建立軌道，確保畫面永不出現斷軌！
     const group = buildTrackForChunk(chIdx);
     worldRoot.add(group);
     st.group = group;
@@ -328,7 +530,7 @@ export function buildModularWorld(scene) {
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const data = await resp.json();
 
-      // A. 合併真實 OSM 道路（每塊僅 1 個 Draw Call！）
+      // A. 真實 OSM 道路（微透明與空照圖融合）
       const roadGeos = [];
       for (const [w, flat] of data.r || []) {
         const rg = buildRoadStripGeo(flat, w, 0.025);
@@ -342,7 +544,7 @@ export function buildModularWorld(scene) {
         group.add(rm);
       }
 
-      // B. 合併真實 OSM 公園綠地（每塊僅 1 個 Draw Call！）
+      // B. 真實 OSM 公園
       const parkGeos = [];
       for (const flat of data.p || []) {
         const sh = flatToShape(flat);
@@ -360,23 +562,66 @@ export function buildModularWorld(scene) {
         group.add(pm);
       }
 
-      // C. 依 5 種高雄建築風格，將真實 OSM 多邊形輪廓擠出並合併（每塊最多 5 個 Draw Calls！）
+      // C. 真實 OSM 多邊形建築擠出 + 記錄中心點供「OSM 空白街區智慧補齊」避讓！
       const bBuckets = [[], [], [], [], []];
+      const existingCenters = [];
       for (const [height, style, flat] of data.b || []) {
         const sh = flatToShape(flat);
         if (!sh) continue;
+        let cx = 0, cz = 0;
+        const n = Math.floor(flat.length / 2);
+        for (let i = 0; i < n; i++) { cx += flat[i * 2]; cz += flat[i * 2 + 1]; }
+        existingCenters.push([cx / n, cz / n]);
+
         const eg = new THREE.ExtrudeGeometry(sh, { depth: height, bevelEnabled: false });
         eg.rotateX(-Math.PI / 2);
-        // 縮放 UV 讓建築立面窗戶比例貼近真實樓層（每 3.4m 一層）
         const uvAttr = eg.attributes.uv;
         if (uvAttr) {
           for (let i = 0; i < uvAttr.count; i++) {
             uvAttr.setXY(i, uvAttr.getX(i) * 0.08, uvAttr.getY(i) * 0.08);
           }
         }
-        const sIdx = Math.max(0, Math.min(4, style | 0));
-        bBuckets[sIdx].push(eg);
+        bBuckets[Math.max(0, Math.min(4, style | 0))].push(eg);
       }
+
+      // D. 智慧補齊 OSM 漏畫建築的空白街區（避開既有 OSM 建築 24m 內、高架橋與水域，0 額外 Draw Call！）
+      const rand = mulberry32(chIdx * 4099 + 37);
+      const s0 = chIdx * CHUNK_SIZE;
+      const s1 = Math.min(TOTAL_LENGTH, (chIdx + 1) * CHUNK_SIZE);
+      const hasExistingNear = (x, z) => {
+        for (const [ex, ez] of existingCenters) {
+          const dx = x - ex, dz = z - ez;
+          if (dx * dx + dz * dz < 26 * 26) return true;
+        }
+        return false;
+      };
+
+      for (let s = s0 + 18; s < s1; s += 30) {
+        if (elevationAtS(s) > 0.35) continue;
+        const pose = getPoseAtS(s);
+        for (const sideSign of [-1, 1]) {
+          const distSide = sideSign > 0 ? (25 + rand() * 14) : -(30 + rand() * 14);
+          const bx = pose.pos.x + pose.right.x * distSide;
+          const bz = pose.pos.z + pose.right.z * distSide;
+          if (isNearWater(bx, bz) || hasExistingNear(bx, bz)) continue;
+
+          const bw = 11 + rand() * 9;
+          const bd = 14 + rand() * 11;
+          const bh = rand() < 0.35 ? (22 + rand() * 18) : (10 + rand() * 10);
+          const box = new THREE.BoxGeometry(bw, bh, bd);
+          // 縮放 UV 讓窗格密度與真實樓層一致
+          const uv = box.attributes.uv;
+          for (let i = 0; i < uv.count; i++) {
+            uv.setXY(i, uv.getX(i) * (bw / 10), uv.getY(i) * (bh / 14));
+          }
+          box.rotateY(pose.yaw);
+          box.translate(bx, bh * 0.5, bz);
+          const styleIdx = bh > 26 ? 3 : (rand() < 0.4 ? 1 : (rand() < 0.7 ? 0 : 4));
+          bBuckets[styleIdx].push(box);
+          existingCenters.push([bx, bz]);
+        }
+      }
+
       bBuckets.forEach((geos, sIdx) => {
         if (!geos.length) return;
         const merged = safeMerge(geos);
@@ -390,7 +635,7 @@ export function buildModularWorld(scene) {
       });
 
       if (foliageKit && !st.treesAdded) {
-        addChunkTrees(chIdx, group);
+        addChunkFoliage(chIdx, group);
         st.treesAdded = true;
       }
       st.status = "ready";
@@ -403,19 +648,20 @@ export function buildModularWorld(scene) {
   let lastCurChunk = -1;
   return {
     root: worldRoot,
+    signalMeshes,
     update(_dt, playerS = 0) {
       const s = wrapS(playerS);
       const curPose = getPoseAtS(s);
       nlscGround.update(curPose.pos.x, curPose.pos.z);
+
       const curChunk = Math.floor(s / CHUNK_SIZE) % NUM_CHUNKS;
 
-      // 若行道樹原型剛載入完，補進已載入的周邊分塊
       if (foliageKit) {
         for (let off = -1; off <= 1; off++) {
           const idx = (curChunk + off + NUM_CHUNKS) % NUM_CHUNKS;
           const st = chunkStates[idx];
           if (st.group && !st.treesAdded) {
-            addChunkTrees(idx, st.group);
+            addChunkFoliage(idx, st.group);
             st.treesAdded = true;
           }
         }

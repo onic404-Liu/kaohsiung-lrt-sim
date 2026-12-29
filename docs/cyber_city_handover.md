@@ -113,5 +113,8 @@ python -m http.server 8766 --bind 127.0.0.1 --directory "D:\00 AI folder\高雄�
 ---
 
 ## 6. 交接時專案狀態備忘
-- 截至前次 commit（`0530bd9`）已完成 Phase 1 全套重構、320m 深淵城市、5 節鉸接列車與自由環繞運鏡。
-- 本次交接前已完成 `src/cyber/traffic_ai.ts` 的「立體上下層防誤擋（`|Δy| < 5.5m`）＋ AI 3 秒防死鎖」修正並重新打包 `web/cyber.js`，此修正連同本交接手冊可一併 commit 保存。
+- `0530bd9`：已完成 Phase 1 全套 TypeScript + Vite 重構、500m 區塊串流、320m 深淵城市與 600 輛飛車光流、5 節鉸接列車、平滑大圓弧路網（彎折 `<= 70°`、`R >= 95m`）與自由環繞運鏡。
+- `e6acf42`：已完成 `src/cyber/traffic_ai.ts` 的「立體上下層防誤擋（`|Δy| < 5.5m`）＋ AI 3 秒防死鎖」修正、重新打包 `web/cyber.js`，並新增本交接手冊。
+- **尚未重匯出的資產備忘**：`web/models/cyber_maglev.glb` 目前仍為單體 GLB，執行期由 `src/cyber/articulated_train.ts` 自動依 Z 區間拆節並快取共享，畫面正常；後續開啟 Blender MCP 時可直接執行已修正的 `scripts/build_cyber_train.py` 輸出原生 5 節物件版 GLB（`articulated_train.ts` 已預先支援直接讀取）。
+- **本機預覽**：先前開啟的 `8766` 背景預覽伺服器已停止，接手後請依第 4 節指令重新啟動 `npm.cmd run dev` 或 `python -m http.server 8766`。
+- **遠端同步**：本次交接已推送至 `origin/main`（`https://github.com/onic404-Liu/kaohsiung-lrt-sim.git`）；push 至 `main` 會自動觸發 GitHub Pages 工作流（`.github/workflows/pages.yml`）部署 `./web`。

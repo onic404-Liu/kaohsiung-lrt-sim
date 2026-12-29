@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Neo-Kaohsiung 2099｜3D 賽博城市高空軌道風景模擬器</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%230ea5e9'/><text x='16' y='21' font-size='12' font-family='sans-serif' font-weight='bold' text-anchor='middle' fill='white'>2099</text></svg>">
+  <link rel="stylesheet" href="./cyber.css">
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <main class="cyber-stage" aria-label="Neo-Kaohsiung 2099 3D 賽博城市高空軌道風景模擬器">
+    <canvas id="cyber-canvas" class="cyber-canvas"></canvas>
+
+    <!-- 第一人稱極簡科幻座艙前擋邊框 -->
+    <div id="cyber-cockpit" class="cyber-cockpit" aria-hidden="true">
+      <svg viewBox="0 0 1280 720" preserveAspectRatio="none">
+        <polygon points="0,0 96,0 44,720 0,720" fill="rgba(10,14,26,0.84)"/>
+        <line x1="96" y1="0" x2="44" y2="720" stroke="rgba(92,230,255,0.42)" stroke-width="2.2"/>
+        <polygon points="1280,0 1184,0 1236,720 1280,720" fill="rgba(10,14,26,0.84)"/>
+        <line x1="1184" y1="0" x2="1236" y2="720" stroke="rgba(92,230,255,0.42)" stroke-width="2.2"/>
+        <path d="M 0,0 L 1280,0 L 1280,20 Q 640,38 0,20 Z" fill="rgba(10,14,26,0.84)"/>
+        <path d="M 96,20 Q 640,38 1184,20" fill="none" stroke="rgba(92,230,255,0.36)" stroke-width="2"/>
+        <path d="M 0,720 L 0,688 Q 640,668 1280,688 L 1280,720 Z" fill="rgba(10,14,26,0.84)"/>
+        <path d="M 48,688 Q 640,668 1232,688" fill="none" stroke="rgba(92,230,255,0.32)" stroke-width="2"/>
+      </svg>
+    </div>
+
+    <!-- 3D 空間投影分岔路標籤層（直接浮現在眼前各條分岔光軌正上方） -->
+    <div id="branch-overlay" class="branch-overlay" aria-label="畫面內前方分岔選路"></div>
+
+    <!-- ★ 畫面正中央上方：3D 透視感五向分岔導航指示器（UP / 左彎 / 直行 / 右彎 / DOWN） -->
+    <div id="top-nav-hud" class="top-nav-hud" role="group" aria-label="前方分岔方向選擇">
+      <button type="button" class="dir-pill dir-up" data-dir="up" title="向上爬升軌道 (↑)">
+        <svg viewBox="0 0 36 18" width="22" height="11" aria-hidden="true">
+          <path d="M18 2 L32 13 L27 15 L18 8 L9 15 L4 13 Z" fill="currentColor"/>
+          <path d="M18 9 L26 16 L10 16 Z" fill="currentColor" opacity="0.55"/>
+        </svg>
+        <span>UP</span>
+      </button>
+
+      <div class="dir-mid-stage">
+        <div class="dir-mid-row">
+          <!-- 左彎透視弧形箭頭（近寬遠窄＋斜切立體翼） -->
+          <button type="button" class="dir-arrow-btn dir-left" data-dir="left" title="左彎分支軌道 (←)">
+            <svg viewBox="0 0 64 56" aria-hidden="true">
+              <defs>
+                <linearGradient id="gLeft" x1="0" y1="1" x2="0" y2="0">
+                  <stop offset="0%" stop-color="currentColor" stop-opacity="0.45"/>
+                  <stop offset="100%" stop-color="currentColor" stop-opacity="1"/>
+                </linearGradient>
+              </defs>
+              <path d="M52 52 C50 34 40 24 22 22 L22 29 L5 16 L24 6 L23 13 C46 15 58 29 60 52 Z" fill="url(#gLeft)" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+              <path d="M55 50 C53 35 44 26 26 23" fill="none" stroke="rgba(255,255,255,0.45)" stroke-width="1.5" stroke-linecap="round"/>
+            </svg>
+          </button>
+
+          <!-- 直行透視大箭頭（底座寬、前端收窄延伸向前） -->
+          <button type="button" class="dir-arrow-btn dir-forward" data-dir="forward" title="直行軌道 (Space)">
+            <svg viewBox="0 0 64 56" aria-hidden="true">
+              <defs>
+                <linearGradient id="gFwd" x1="0" y1="1" x2="0" y2="0">
+                  <stop offset="0%" stop-color="currentColor" stop-opacity="0.42"/>
+                  <stop offset="100%" stop-color="currentColor" stop-opacity="1"/>
+                </linearGradient>
+              </defs>
+              <path d="M32 3 L54 22 L41 22 L46 53 L18 53 L23 22 L10 22 Z" fill="url(#gFwd)" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+              <path d="M32 10 L35 50 M27 25 L24 50 M37 25 L40 50" fill="none" stroke="rgba(255,255,255,0.38)" stroke-width="1.3" stroke-linecap="round"/>
+            </svg>
+          </button>
+
+          <!-- 右彎透視弧形箭頭（對稱立體弧線） -->
+          <button type="button" class="dir-arrow-btn dir-right" data-dir="right" title="右彎分支軌道 (→)">
+            <svg viewBox="0 0 64 56" aria-hidden="true">
+              <defs>
+                <linearGradient id="gRight" x1="0" y1="1" x2="0" y2="0">
+                  <stop offset="0%" stop-color="currentColor" stop-opacity="0.45"/>
+                  <stop offset="100%" stop-color="currentColor" stop-opacity="1"/>
+                </linearGradient>
+              </defs>
+              <path d="M12 52 C14 34 24 24 42 22 L42 29 L59 16 L40 6 L41 13 C18 15 6 29 4 52 Z" fill="url(#gRight)" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+              <path d="M9 50 C11 35 20 26 38 23" fill="none" stroke="rgba(255,255,255,0.45)" stroke-width="1.5" stroke-linecap="round"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <button type="button" class="dir-pill dir-down" data-dir="down" title="向下俯衝軌道 (↓)">
+        <span>DOWN</span>
+        <svg viewBox="0 0 36 18" width="22" height="11" aria-hidden="true">
+          <path d="M18 16 L32 5 L27 3 L18 10 L9 3 L4 5 Z" fill="currentColor"/>
+          <path d="M18 9 L26 2 L10 2 Z" fill="currentColor" opacity="0.55"/>
+        </svg>
+      </button>
+
+      <div id="top-nav-caption" class="top-nav-caption">雲端天際拉升線 · 160m</div>
+    </div>
+
+    <!-- ① 左上角：目前航線與下一個立體分岔預告 -->
+    <div class="hud-tl">
+      <div class="glass-pill title-pill">
+        <span class="badge-cyber">NEO-KHH 2099</span>
+        <strong id="hud-route-name">亞灣天際環線</strong>
+      </div>
+      <div id="nav-card" class="glass-card nav-card">
+        <div class="nav-arrow" id="nav-arrow">✦</div>
+        <div class="nav-meta">
+          <strong id="nav-title">高空風景巡航中</strong>
+          <span id="nav-sub">距下一立體分岔 180m</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- ② 右上角：視角、定速漫遊與返回寫實版 -->
+    <div class="hud-tr">
+      <div class="sys-row">
+        <button id="btn-auto" type="button" class="glass-btn is-on" title="自動定速巡航，專心選分岔看風景">✨ 巡航：開</button>
+        <button id="btn-cam" type="button" class="glass-btn">📹 駕駛座 (C)</button>
+        <a href="./index.html" class="glass-btn link-btn">🚋 寫實輕軌</a>
+      </div>
+      <div id="hud-toast" class="feedback-pop" hidden>已切換至 雲端天際線</div>
+    </div>
+
+    <!-- ③ 左側邊緣：速度推桿（W / S 或點擊） -->
+    <div class="hud-left">
+      <div class="mc-label">速度</div>
+      <div id="mc-track" class="mc-track" role="group" aria-label="速度段位">
+        <div class="mc-notches">
+          <button type="button" class="mc-step is-p" data-val="100">P4</button>
+          <button type="button" class="mc-step is-p" data-val="75">P3</button>
+          <button type="button" class="mc-step is-p is-active" data-val="50">P2</button>
+          <button type="button" class="mc-step is-p" data-val="25">P1</button>
+          <button type="button" class="mc-step is-n" data-val="0">N</button>
+          <button type="button" class="mc-step is-b" data-val="-50">B1</button>
+          <button type="button" class="mc-step is-b" data-val="-100">B2</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ④ 右側邊緣：極簡快捷提示（主力改為畫面中央 3D 光軌正上方直接選路！） -->
+    <div class="hud-right">
+      <div class="alt-label">分岔快捷鍵</div>
+      <div id="branch-panel" class="glass-card branch-panel is-compact" role="group" aria-label="選擇前方分岔路線"></div>
+      <div class="alt-keys">直接點擊畫面光軌標籤或按 ↑↓←→</div>
+    </div>
+
+    <!-- ⑤ 底部中央：極簡高空速度、防撞跟車提示與海拔高度儀 -->
+    <div class="hud-bottom">
+      <div id="atc-pill" class="atc-pill" hidden>🛡️ 同向跟車防撞中 · 距前車 52m</div>
+      <div class="glass-pill speed-bar">
+        <div class="speed-num"><strong id="hud-speed">0</strong><span>km/h</span></div>
+        <div class="slope-pill" id="hud-slope">平緩 0°</div>
+        <div class="alt-readout">高度 <strong id="hud-alt">18.0m</strong></div>
+      </div>
+    </div>
+
+    <!-- ⑥ 啟動導覽覆蓋層 -->
+    <div id="start-overlay" class="start-overlay">
+      <div class="glass-card start-card">
+        <div class="badge-cyber big">NEO-KAOHSIUNG 2099 SCENIC NETWORK</div>
+        <h1>賽博城市｜3D 高空立體軌道漫遊</h1>
+        <p>在黃昏橘紫夕陽與霓虹摩天樓群之間，全城佈滿<strong>連續、立體交錯的透明光軌網路</strong>。沒有紅框斷軌，每個立體分岔口你都能自由選擇<strong>往上爬升、往下俯衝、大左彎或大右彎</strong>，盡情穿梭不同高度的未來都市風景！</p>
+        <ul class="key-list">
+          <li><kbd>↑</kbd> <kbd>↓</kbd> <kbd>←</kbd> <kbd>→</kbd>（或點擊右側分支鈕）：於分岔口自由選擇下一條風景光軌</li>
+          <li><kbd>W</kbd> / <kbd>S</kbd>：自由加減速（或開啟右上角「巡航」專心選路看風景）</li>
+          <li><kbd>C</kbd>：切換「第一人稱科幻座艙」／「第三人稱磁浮列車追尾」</li>
+        </ul>
+        <button id="btn-start" type="button" class="start-btn">✨ 啟程穿梭未來高空城市</button>
+      </div>
+    </div>
+  </main>
+
+  <script type="module" src="./cyber.js"></script>
+</body>
+</html>

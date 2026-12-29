@@ -102,17 +102,25 @@ export function findLeadVehicle(
       }
     }
 
-    // 4. 真實 3D 車體空間檢查（徹底消除匯流並排、分岔近距與平行光軌盲區）
+    // 4. 真實 3D 車體空間檢查（僅限「同一高度層 |Δy| < 5.5m」且「側向距離 < 7.5m」的車輛，避免被上下立體交叉或平行軌道的車誤擋！）
     toOther.subVectors(otherSp.center, selfSp.center);
+    const dy = Math.abs(toOther.y);
     const dist3d = toOther.length();
-    if (dist3d < 85) {
+    if (dy < 5.5 && dist3d < 85) {
       const forwardProj = toOther.dot(selfSp.tangent);
       const headingDot = selfSp.tangent.dot(otherSp.tangent);
-      // 對方在自己前方（或在 3D 危險半徑內且對方路權優先）
-      if (forwardProj > 2.0 && headingDot > 0.15) {
-        gap = Math.min(gap, dist3d);
-      } else if (dist3d < BODY_3D_CLEARANCE + 8 && Math.abs(forwardProj) <= 8.0 && hasYieldPriority(self, other)) {
-        gap = Math.min(gap, dist3d * 0.5);
+      const lateralSq = Math.max(0, dist3d * dist3d - forwardProj * forwardProj);
+      if (lateralSq < 7.5 * 7.5) {
+        if (forwardProj > 2.0 && headingDot > 0.25) {
+          gap = Math.min(gap, dist3d);
+        } else if (
+          dist3d < BODY_3D_CLEARANCE + 6 &&
+          Math.abs(forwardProj) <= 8.0 &&
+          headingDot > 0.25 &&
+          hasYieldPriority(self, other)
+        ) {
+          gap = Math.min(gap, dist3d * 0.5);
+        }
       }
     }
 
@@ -138,14 +146,16 @@ export function computeSafeSpeed(
 
   let maxAllowed = desiredSpeed;
   if (gap <= HARD_GAP) {
-    // 進入硬性底線：立即強煞至低於前車（若距離 < 40m 直接煞停等待）
+    // 進入硬性底線：立即強煞至低於前車（若距離 < 44m 直接煞停等待）
     maxAllowed = gap < BODY_3D_CLEARANCE ? 0 : Math.min(lead.speed * 0.5, Math.max(0, lead.speed - 8));
   } else if (gap < SAFE_GAP) {
     const ratio = (gap - HARD_GAP) / (SAFE_GAP - HARD_GAP);
-    maxAllowed = Math.max(0, lead.speed * (0.55 + 0.45 * ratio));
+    // 即使前車停住，也保留平順逼近至 HARD_GAP 的最低速度，避免在 60m 外就鎖死 0 km/h
+    const approachFloor = (gap - HARD_GAP) * 0.45;
+    maxAllowed = Math.max(approachFloor, lead.speed * (0.55 + 0.45 * ratio));
   } else {
     const ratio = (gap - SAFE_GAP) / (DETECT_GAP - SAFE_GAP);
-    maxAllowed = lead.speed + (desiredSpeed - lead.speed) * ratio;
+    maxAllowed = Math.max((gap - HARD_GAP) * 0.5, lead.speed + (desiredSpeed - lead.speed) * ratio);
   }
 
   const capped = Math.min(desiredSpeed, maxAllowed);
@@ -188,14 +198,19 @@ export function canAdvanceWithoutOverlap(
       if (other.s - overflow < HARD_GAP) return false;
     }
 
-    // 3. 真實 3D 空間距離硬鎖：如果推進後比現在更靠近對方且小於 BODY_3D_CLEARANCE，禁止推進！
-    const curDist = cur.center.distanceTo(otherSp.center);
-    const nextDist = cand.center.distanceTo(otherSp.center);
-    if (nextDist < BODY_3D_CLEARANCE && nextDist <= curDist + 0.05) {
-      diff.subVectors(otherSp.center, cur.center);
-      const isInFront = diff.dot(cur.tangent) > -4.0;
-      if (isInFront || hasYieldPriority(self, other)) {
-        return false;
+    // 3. 真實 3D 空間距離硬鎖（必須同一高度層 |Δy| < 5.5m 且推進後更靠近才鎖，絕不誤鎖上下立體交叉軌道！）
+    const dy = Math.abs(cand.center.y - otherSp.center.y);
+    if (dy < 5.5) {
+      const curDist = cur.center.distanceTo(otherSp.center);
+      const nextDist = cand.center.distanceTo(otherSp.center);
+      if (nextDist < BODY_3D_CLEARANCE && nextDist <= curDist + 0.05) {
+        diff.subVectors(otherSp.center, cur.center);
+        const forwardProj = diff.dot(cur.tangent);
+        const lateralSq = Math.max(0, curDist * curDist - forwardProj * forwardProj);
+        const isInFront = forwardProj > -2.0 && lateralSq < 7.5 * 7.5;
+        if (isInFront || (lateralSq < 6.0 * 6.0 && hasYieldPriority(self, other))) {
+          return false;
+        }
       }
     }
   }
@@ -205,6 +220,7 @@ export function canAdvanceWithoutOverlap(
 
 export class CyberTrafficController {
   readonly aiTrains: AiTrain[] = [];
+  private readonly stuckTimers = new Map<string, number>();
 
   spawnFromTemplate(
     scene: THREE.Scene,
@@ -269,6 +285,20 @@ export class CyberTrafficController {
         ai.s = candS;
       } else {
         ai.speed = leadInfo ? Math.min(ai.speed, Math.max(0, leadInfo.lead.speed * 0.5)) : 0;
+      }
+
+      // 防死鎖保險：若 AI 連續停滯超過 3 秒（且不是被停住的玩家擋住），強制恢復低速脫困
+      const blockedByPlayer = Boolean(leadInfo && leadInfo.lead.id === "player");
+      if (ai.speed < 0.8 && !blockedByPlayer) {
+        const t = (this.stuckTimers.get(ai.id) ?? 0) + dt;
+        this.stuckTimers.set(ai.id, t);
+        if (t > 3.0) {
+          ai.speed = Math.min(ai.cruiseSpeed, 10.0);
+          ai.s += ai.speed * dt;
+          this.stuckTimers.set(ai.id, 0);
+        }
+      } else {
+        this.stuckTimers.set(ai.id, 0);
       }
 
       if (ai.s >= ai.track.length) {

@@ -1,11 +1,15 @@
 """
-Blender 5.3 精雕未來磁浮光軌列車「Neo-Citadis 2099」
+Blender 5.3 精雕未來磁浮光軌列車「Neo-Citadis 2099」（多節獨立鉸接版）
 匯出至 d:/00 AI folder/高雄輕軌/web/models/cyber_maglev.glb：
-  - 3 節流線未來車廂（楔形空氣力學車頭＋貫穿青藍 LED 燈眉＋鈦銀消光金屬車身）
-  - 全景深黑鏡面車窗＋兩側青藍全息光帶＋車頂能源散熱鰭片＋車底磁浮推進光環＋洋紅貫穿尾燈
-  - 原點位於第 1 節車頭中心底部，朝 -Y（匯出 glTF Y-Up 後朝 -Z 前進！）
+  - 拆分為 5 個各自以中心底部為原點 (0,0,0) 的獨立物件：
+    * Car_0：第 1 節楔形車頭（長 9.2m + 車頭鼻錐）
+    * Car_1：第 2 節標準中車（長 9.2m）
+    * Car_2：第 3 節流線車尾（長 9.2m + 車尾鼻錐與洋紅尾燈）
+    * Coupler_0：第 1-2 節動態鉸接連接囊（伸縮風擋＋琥珀光環）
+    * Coupler_1：第 2-3 節動態鉸接連接囊
+  - 在 Three.js 端每節沿 3D 軌道曲線各自取樣（間距 10.2m，連接囊位於中點 5.1m），
+    實現過彎左右彎折與爬升／俯衝上下起伏的自然鉸接動態！
 """
-import math
 import os
 import bpy
 import bmesh
@@ -14,7 +18,15 @@ OUT_PATH = r"d:\00 AI folder\高雄輕軌\web\models\cyber_maglev.glb"
 
 
 def reset_scene():
-    bpy.ops.wm.read_factory_settings(use_empty=True)
+    """安全清空目前場景物件，不呼叫 read_factory_settings 以避免中斷 live Blender MCP 連線"""
+    for obj in list(bpy.data.objects):
+        bpy.data.objects.remove(obj, do_unlink=True)
+    for mesh in list(bpy.data.meshes):
+        if mesh.users == 0:
+            bpy.data.meshes.remove(mesh)
+    for mat in list(bpy.data.materials):
+        if mat.users == 0:
+            bpy.data.materials.remove(mat)
 
 
 def make_mat(name, color, roughness=0.3, metallic=0.5, emission=None, emission_strength=0.0):
@@ -50,12 +62,10 @@ def add_box(name, size, loc, mat, bevel=0.0, segments=2, rot=(0, 0, 0)):
 
 
 def add_aero_nose(name, y_front, mat, flip=False):
-    """使用 bmesh 放樣楔形流線空氣力學子彈車頭"""
+    """使用 bmesh 放樣楔形流線空氣力學子彈車頭／車尾"""
     mesh = bpy.data.meshes.new(name + "_Mesh")
     bm = bmesh.new()
-    # 截面從車體銜接處往前收尖（y 方向）
     sgn = -1.0 if flip else 1.0
-    # rings: (y_off, half_w_bot, half_w_top, z_bot, z_top)
     profiles = [
         (0.0, 1.42, 1.24, 0.42, 3.02),
         (1.1, 1.38, 1.12, 0.44, 2.75),
@@ -91,59 +101,86 @@ def add_aero_nose(name, y_front, mat, flip=False):
     return obj
 
 
+def join_parts_at_origin(objs, final_name):
+    """將一組零件合併成單一物件，並將原點精準定在 (0, 0, 0)"""
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in objs:
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = objs[0]
+    if len(objs) > 1:
+        bpy.ops.object.join()
+    joined = bpy.context.active_object
+    joined.name = final_name
+    bpy.context.scene.cursor.location = (0, 0, 0)
+    bpy.ops.object.origin_set(type="ORIGIN_CURSOR")
+    return joined
+
+
+def build_car_body_parts(prefix, mats):
+    """建立單節車廂本體（局部原點位於該節車廂中心底部 (0,0,0)）"""
+    parts = [
+        add_box(f"{prefix}_BodyLow", (2.84, 9.0, 1.05), (0, 0, 0.94), mats["titanium"], bevel=0.12),
+        add_box(f"{prefix}_BodyUp", (2.64, 8.9, 1.52), (0, 0, 2.22), mats["silver"], bevel=0.18),
+        add_box(f"{prefix}_WinBand", (2.72, 8.0, 0.95), (0, 0, 2.02), mats["glass"], bevel=0.05),
+        add_box(f"{prefix}_RoofPod", (1.55, 6.6, 0.26), (0, 0, 3.06), mats["titanium"], bevel=0.08),
+        add_box(f"{prefix}_RoofGlow", (0.28, 6.2, 0.08), (0, 0, 3.20), mats["cyan"]),
+    ]
+    for sx in (-1, 1):
+        parts.append(add_box(f"{prefix}_SideGlow_{sx}", (0.06, 8.6, 0.11), (sx * 1.44, 0, 1.38), mats["cyan"]))
+        parts.append(add_box(f"{prefix}_MagSkirt_{sx}", (0.34, 8.2, 0.22), (sx * 1.28, 0, 0.44), mats["titanium"], bevel=0.05))
+        parts.append(add_box(f"{prefix}_MagThruster_{sx}", (0.22, 7.8, 0.09), (sx * 1.18, 0, 0.28), mats["cyan"]))
+    return parts
+
+
+def build_coupler_parts(prefix, mats):
+    """建立獨立鉸接伸縮連接囊（略長 1.65m 以自然包覆大彎折與上下起伏間隙，原點在中心底部）"""
+    return [
+        add_box(f"{prefix}_Bellows", (2.22, 1.65, 2.20), (0, 0, 1.72), mats["titanium"], bevel=0.10),
+        add_box(f"{prefix}_RingC", (2.34, 0.16, 2.30), (0, 0, 1.72), mats["amber"]),
+        add_box(f"{prefix}_RingF", (2.28, 0.10, 2.24), (0, 0.46, 1.72), mats["titanium"]),
+        add_box(f"{prefix}_RingB", (2.28, 0.10, 2.24), (0, -0.46, 1.72), mats["titanium"]),
+    ]
+
+
 def build_cyber_train():
     reset_scene()
 
-    mat_titanium = make_mat("CyberTitanium", (0.14, 0.17, 0.24), roughness=0.22, metallic=0.82)
-    mat_silver = make_mat("CyberSilver", (0.68, 0.76, 0.84), roughness=0.24, metallic=0.78)
-    mat_glass = make_mat("CyberGlass", (0.03, 0.06, 0.12), roughness=0.06, metallic=0.92)
-    mat_cyan = make_mat("GlowCyan", (0.35, 0.92, 1.0), roughness=0.1, emission=(0.35, 0.92, 1.0), emission_strength=3.8)
-    mat_pink = make_mat("GlowPink", (1.0, 0.22, 0.52), roughness=0.1, emission=(1.0, 0.22, 0.52), emission_strength=3.6)
-    mat_amber = make_mat("GlowAmber", (1.0, 0.76, 0.22), roughness=0.1, emission=(1.0, 0.76, 0.22), emission_strength=3.2)
+    mats = {
+        "titanium": make_mat("CyberTitanium", (0.14, 0.17, 0.24), roughness=0.22, metallic=0.82),
+        "silver": make_mat("CyberSilver", (0.68, 0.76, 0.84), roughness=0.24, metallic=0.78),
+        "glass": make_mat("CyberGlass", (0.03, 0.06, 0.12), roughness=0.06, metallic=0.92),
+        "cyan": make_mat("GlowCyan", (0.35, 0.92, 1.0), roughness=0.1, emission=(0.35, 0.92, 1.0), emission_strength=3.8),
+        "pink": make_mat("GlowPink", (1.0, 0.22, 0.52), roughness=0.1, emission=(1.0, 0.22, 0.52), emission_strength=3.6),
+        "amber": make_mat("GlowAmber", (1.0, 0.76, 0.22), roughness=0.1, emission=(1.0, 0.76, 0.22), emission_strength=3.2),
+    }
 
-    # Blender Y 軸：前方為 +Y（export_yup=True 轉 Three.js 後為 -Z 前進！）
-    # 3 節車廂沿 -Y 排列（y = 0, -10.2, -20.4）
-    car_ys = [0.0, -10.2, -20.4]
-    for idx, cy in enumerate(car_ys):
-        # 主車體（鈦銀雙色分層）
-        add_box(f"BodyLow_{idx}", (2.84, 9.2, 1.05), (0, cy, 0.94), mat_titanium, bevel=0.12)
-        add_box(f"BodyUp_{idx}", (2.64, 9.1, 1.52), (0, cy, 2.22), mat_silver, bevel=0.18)
-        # 全景鏡面玻璃窗帶
-        add_box(f"WinBand_{idx}", (2.72, 8.2, 0.95), (0, cy, 2.02), mat_glass, bevel=0.05)
-        # 車頂流線散熱鰭片＋能源核心光條
-        add_box(f"RoofPod_{idx}", (1.55, 6.8, 0.26), (0, cy, 3.06), mat_titanium, bevel=0.08)
-        add_box(f"RoofGlow_{idx}", (0.28, 6.4, 0.08), (0, cy, 3.20), mat_cyan)
-        # 兩側青藍全息光帶＋下方磁浮推進光翼
-        for sx in (-1, 1):
-            add_box(f"SideGlow_{idx}_{sx}", (0.06, 8.8, 0.11), (sx * 1.44, cy, 1.38), mat_cyan)
-            add_box(f"MagSkirt_{idx}_{sx}", (0.34, 8.4, 0.22), (sx * 1.28, cy, 0.44), mat_titanium, bevel=0.05)
-            add_box(f"MagThruster_{idx}_{sx}", (0.22, 8.0, 0.09), (sx * 1.18, cy, 0.28), mat_cyan)
-
-        # 貫通車廂彈性連接囊
-        if idx < 2:
-            add_box(f"Bellows_{idx}", (2.25, 1.15, 2.25), (0, cy - 5.1, 1.72), mat_titanium, bevel=0.08)
-            add_box(f"BellowsRing_{idx}", (2.34, 0.16, 2.32), (0, cy - 5.1, 1.72), mat_amber)
-
-    # 第 1 節楔形空氣力學車頭（位於 +Y 前端）
-    add_aero_nose("NoseFront", 4.55, mat_silver, flip=False)
-    add_box("FrontVisor", (2.15, 2.1, 0.72), (0, 5.75, 2.08), mat_glass, bevel=0.08, rot=(-0.48, 0, 0))
-    add_box("HeadlightBar", (2.18, 0.14, 0.14), (0, 7.65, 1.18), mat_cyan)
+    # 1. 第 1 節車頭 Car_0（局部原點在 (0,0,0)）
+    car0_parts = build_car_body_parts("Car0", mats)
+    car0_parts.extend([
+        add_aero_nose("NoseFront", 4.45, mats["silver"], flip=False),
+        add_box("FrontVisor", (2.15, 2.1, 0.72), (0, 5.65, 2.08), mats["glass"], bevel=0.08, rot=(-0.48, 0, 0)),
+        add_box("HeadlightBar", (2.18, 0.14, 0.14), (0, 7.55, 1.18), mats["cyan"]),
+    ])
     for sx in (-0.98, 0.98):
-        add_box(f"FrontWing_{sx}", (0.26, 2.2, 0.10), (sx * 1.32, 6.1, 0.75), mat_cyan, rot=(0, 0, sx * -0.18))
+        car0_parts.append(add_box(f"FrontWing_{sx}", (0.26, 2.2, 0.10), (sx * 1.32, 6.0, 0.75), mats["cyan"], rot=(0, 0, sx * -0.18)))
+    join_parts_at_origin(car0_parts, "Car_0")
 
-    # 第 3 節流線車尾＋洋紅貫穿尾燈
-    add_aero_nose("NoseRear", -24.95, mat_titanium, flip=True)
-    add_box("TailLightBar", (2.24, 0.16, 0.18), (0, -28.05, 1.24), mat_pink)
-    add_box("TailGlowTop", (1.65, 0.12, 0.10), (0, -26.85, 2.28), mat_pink)
+    # 2. 第 2 節中車 Car_1（局部原點在 (0,0,0)）
+    car1_parts = build_car_body_parts("Car1", mats)
+    join_parts_at_origin(car1_parts, "Car_1")
 
-    # 合併為單一高效能 Mesh 匯出
-    bpy.ops.object.select_all(action="SELECT")
-    bpy.context.view_layer.objects.active = bpy.context.selected_objects[0]
-    bpy.ops.object.join()
-    joined = bpy.context.active_object
-    joined.name = "CyberMaglev2099"
-    bpy.context.scene.cursor.location = (0, 0, 0)
-    bpy.ops.object.origin_set(type="ORIGIN_CURSOR")
+    # 3. 第 3 節車尾 Car_2（局部原點在 (0,0,0)）
+    car2_parts = build_car_body_parts("Car2", mats)
+    car2_parts.extend([
+        add_aero_nose("NoseRear", -4.45, mats["titanium"], flip=True),
+        add_box("TailLightBar", (2.24, 0.16, 0.18), (0, -7.55, 1.24), mats["pink"]),
+        add_box("TailGlowTop", (1.65, 0.12, 0.10), (0, -6.35, 2.28), mats["pink"]),
+    ])
+    join_parts_at_origin(car2_parts, "Car_2")
+
+    # 4. 兩組獨立動態鉸接連接囊 Coupler_0 / Coupler_1
+    join_parts_at_origin(build_coupler_parts("Cpl0", mats), "Coupler_0")
+    join_parts_at_origin(build_coupler_parts("Cpl1", mats), "Coupler_1")
 
     bpy.ops.export_scene.gltf(
         filepath=OUT_PATH,
@@ -152,7 +189,7 @@ def build_cyber_train():
         export_apply=True,
         export_materials="EXPORT",
     )
-    print(f"[EXPORT] cyber_maglev.glb: {os.path.getsize(OUT_PATH)/1024:.1f} KB")
+    print(f"[EXPORT] articulated cyber_maglev.glb: {os.path.getsize(OUT_PATH)/1024:.1f} KB")
 
 
 if __name__ == "__main__":

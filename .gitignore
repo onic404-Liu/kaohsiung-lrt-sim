@@ -18,3 +18,7 @@ graphify-out/.graphify_python
 graphify-out/.graphify_root
 graphify-out/cache/
 graphify-out/vis-network.min.js
+
+# Node / Vite
+node_modules/
+dist/
